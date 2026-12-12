@@ -528,19 +528,41 @@ fn parse_bool_env(raw: &str) -> bool {
     matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "y" | "on")
 }
 
-/// Ensure the worker uses a freshly built `sf-cli` that matches the current
-/// checkout instead of any stale snapshot binary.
-///
-/// The freshness check uses two signals:
-/// 1. whether relevant source paths are dirty compared with git
-/// 2. whether `target/release/sf-cli` is older than the newest relevant git
-///    commit
-///
-/// If either condition is true, we rebuild `sf-cli --release` before use.
+// The local launchers export CARGO_TARGET_DIR. Cargo resolves a relative
+// target directory against the working directory of the build command.
+fn cli_target_dir(workdir: &Path, configured: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = configured.filter(|p| !p.as_os_str().is_empty()) {
+        return Ok(workdir.join(path));
+    }
+    if cfg!(target_os = "macos") {
+        return Ok(env::home_dir()
+            .context("missing home directory for sf-cli builds")?
+            .join("static-flow-data/cargo-target/static_flow"));
+    }
+    if Path::new("/mnt/wsl/data4tb").is_dir() {
+        return Ok(PathBuf::from("/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow"));
+    }
+    Ok(workdir.join("target"))
+}
+
+/// Check the binary in the same target directory Cargo will use. Store and
+/// embedding changes can alter the writer even when the CLI itself is clean.
 async fn ensure_fresh_sf_cli_binary(workdir: &Path) -> Result<PathBuf> {
-    let binary_path = workdir.join("target/release/sf-cli");
-    let repo_relative_paths =
-        ["crates/cli", "crates/shared", "Cargo.toml", "Cargo.lock", "deps/lance", "deps/lancedb"];
+    let target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    let target = cli_target_dir(&workdir.canonicalize()?, target.as_deref())?;
+    let binary_path = target.join("release/sf-cli");
+    let repo_relative_paths = [
+        "crates/cli",
+        "crates/shared",
+        "crates/store",
+        "crates/embedding",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "deps/lance",
+        "deps/lancedb",
+        "deps/jieba-rs",
+    ];
     let latest_commit_epoch =
         latest_relevant_git_commit_epoch(workdir, &repo_relative_paths).await?;
     let dirty = git_has_relevant_changes(workdir, &repo_relative_paths).await?;
@@ -555,13 +577,7 @@ async fn ensure_fresh_sf_cli_binary(workdir: &Path) -> Result<PathBuf> {
             binary_path = %binary_path.display(),
             "sf-cli binary is stale relative to current checkout; rebuilding before music wish write"
         );
-        run_checked_command(
-            workdir,
-            "cargo",
-            &["build", "-p", "sf-cli", "--release"],
-            "rebuild sf-cli for music wish worker",
-        )
-        .await?;
+        build_sf_cli(workdir, &target).await?;
     } else {
         tracing::info!(
             latest_commit_epoch,
@@ -640,19 +656,22 @@ async fn run_capture_command(
         .with_context(|| format!("`{program}` stdout was not utf-8 while trying to {purpose}"))
 }
 
-async fn run_checked_command(
-    workdir: &Path,
-    program: &str,
-    args: &[&str],
-    purpose: &str,
-) -> Result<()> {
-    let output = tokio::process::Command::new(program)
+async fn build_sf_cli(workdir: &Path, target: &Path) -> Result<()> {
+    let args = ["build", "--locked", "-p", "sf-cli", "--release", "--jobs", "4"];
+    let output = Command::new("cargo")
         .args(args)
+        .env("CARGO_TARGET_DIR", target)
         .current_dir(workdir)
         .output()
         .await
-        .with_context(|| format!("failed to spawn `{program}` while trying to {purpose}"))?;
-    ensure_success_status(program, args, &output.status, &output.stderr, purpose)
+        .context("failed to start cargo for music wish worker")?;
+    ensure_success_status(
+        "cargo",
+        &args,
+        &output.status,
+        &output.stderr,
+        "rebuild sf-cli for music wish worker",
+    )
 }
 
 fn ensure_success_status(
@@ -713,5 +732,34 @@ async fn send_done_notification(
         .await
     {
         tracing::warn!("failed to send done notification email for wish {}: {}", wish.wish_id, err);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_follows_external_and_relative_cargo_targets() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let checkout = root.path().join("checkout");
+        let external = root.path().join("build artifacts");
+        assert_eq!(cli_target_dir(&checkout, Some(&external))?, external);
+        assert_eq!(
+            cli_target_dir(&checkout, Some(Path::new("local artifacts")))?,
+            checkout.join("local artifacts")
+        );
+        assert_eq!(
+            cli_target_dir(&checkout, None)?,
+            cli_target_dir(&checkout, Some(Path::new("")))?
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            cli_target_dir(&checkout, None)?,
+            env::home_dir()
+                .context("expected a home directory on macOS")?
+                .join("static-flow-data/cargo-target/static_flow")
+        );
+        Ok(())
     }
 }

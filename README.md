@@ -49,12 +49,15 @@ git clone https://github.com/StaticFlow-AI/static-flow.git
 cd static-flow
 scripts/init_public_build_submodules.sh
 
-# 2. Build backend + CLI
-export CARGO_TARGET_DIR=/path/to/cargo-target/static_flow
-cargo build --release -p static-flow-backend -p sf-cli --jobs 8
+# 2. Build backend + CLI. On macOS use the dedicated target outside the checkout.
+ROOT_DIR="$PWD"
+source scripts/lib_staticflow_paths.sh
+mkdir -p "$CARGO_TARGET_DIR"
+df -h "$CARGO_TARGET_DIR"
+cargo build --locked --release -p static-flow-backend -p sf-cli --jobs 4
 
 # 3. Initialize LanceDB tables
-$CARGO_TARGET_DIR/release/sf-cli init --db-path ./data/lancedb
+"$CARGO_TARGET_DIR/release/sf-cli" init --db-path ./data/lancedb
 
 # 4. Build self-hosted frontend and start backend
 bash scripts/build_frontend_selfhosted.sh
@@ -77,7 +80,10 @@ sf-cli db --db-path ./data/lancedb optimize articles
 sf-cli api --db-path ./data/lancedb semantic-search --q "architecture"
 ```
 
-Full reference: [docs/cli-user-guide.zh.md](./docs/cli-user-guide.zh.md)
+See the [CLI guide](./docs/cli-user-guide.zh.md) for all commands and the
+[database migration procedure](./docs/cli-user-guide.zh.md#13-表重建与整库迁移)
+before switching an existing installation to managed Blob v2. Use the same
+checkout for the backend, CLI and maintenance jobs.
 
 ## API Overview
 

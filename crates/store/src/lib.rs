@@ -70,6 +70,8 @@ pub mod optimize;
 
 mod lance_schema_encoding;
 
+pub mod storage;
+
 /// Maintenance routines for rebuilding image embedding vectors.
 #[allow(
     missing_docs,

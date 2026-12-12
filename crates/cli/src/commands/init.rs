@@ -1,46 +1,29 @@
 use std::path::Path;
 
 use anyhow::Result;
-use lancedb::{
-    index::scalar::FullTextSearchQuery,
-    query::{ExecutableQuery, QueryBase},
-};
 use static_flow_store::interactive_store::InteractivePageStore;
 
+use super::db_manage::ensure_policy_indexes;
 use crate::{
-    db::{connect_db, ensure_fts_index, ensure_table, ensure_vector_index},
+    db::{connect_db, ensure_table},
     schema::{article_schema, image_schema, taxonomy_schema},
 };
 
 pub async fn run(db_path: &Path) -> Result<()> {
     let db = connect_db(db_path).await?;
-
-    let articles_table = ensure_table(&db, "articles", article_schema()).await?;
-    let images_table = ensure_table(&db, "images", image_schema()).await?;
-    ensure_table(&db, "taxonomies", taxonomy_schema()).await?;
-    let _interactive_store = InteractivePageStore::connect(&db_path.to_string_lossy()).await?;
-
-    if let Err(err) = ensure_fts_index(&articles_table, "content").await {
-        tracing::warn!("Failed to create FTS index on articles: {err}");
+    for (name, schema) in [
+        ("articles", article_schema()),
+        ("images", image_schema()),
+        ("taxonomies", taxonomy_schema()),
+    ] {
+        let table = ensure_table(&db, name, schema).await?;
+        ensure_policy_indexes(&table).await?;
     }
-
-    if let Err(err) = ensure_vector_index(&articles_table, "vector_en").await {
-        tracing::warn!("Failed to create vector index on articles (vector_en): {err}");
+    InteractivePageStore::connect(&db_path.to_string_lossy()).await?;
+    for name in ["interactive_pages", "interactive_page_locales", "interactive_assets"] {
+        let table = db.open_table(name).execute().await?;
+        ensure_policy_indexes(&table).await?;
     }
-    if let Err(err) = ensure_vector_index(&articles_table, "vector_zh").await {
-        tracing::warn!("Failed to create vector index on articles (vector_zh): {err}");
-    }
-    if let Err(err) = ensure_vector_index(&images_table, "vector").await {
-        tracing::warn!("Failed to create vector index on images: {err}");
-    }
-
-    let _ = articles_table
-        .query()
-        .full_text_search(FullTextSearchQuery::new("init".to_string()))
-        .limit(1)
-        .execute()
-        .await;
-
     tracing::info!("LanceDB initialized at {}", db_path.display());
     Ok(())
 }

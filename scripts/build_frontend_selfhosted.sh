@@ -14,6 +14,7 @@ set -euo pipefail
 #   ./scripts/build_frontend_selfhosted.sh --skip-npm  # skip npm install
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 FRONTEND_DIR="$ROOT_DIR/crates/frontend"
 STANDALONE_SRC_DIR="$FRONTEND_DIR/standalone"
 STANDALONE_DIST_DIR="$FRONTEND_DIR/dist/standalone"

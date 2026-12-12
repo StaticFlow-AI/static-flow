@@ -13,8 +13,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use arrow_array::{
-    Array, Float64Array, Int64Array, RecordBatchIterator, RecordBatchReader, StringArray,
-    TimestampMillisecondArray, UInt64Array,
+    Array, Float64Array, Int64Array, StringArray, TimestampMillisecondArray, UInt64Array,
 };
 use futures::TryStreamExt;
 use lance::Dataset;
@@ -59,6 +58,7 @@ pub use self::{
         KiroCreditRatioBand, KiroSmallInputHighCreditBoostOverride,
         KiroSmallInputHighCreditBoostPolicy,
     },
+    schema::llm_gateway_usage_events_schema,
     types::{
         compute_billable_tokens, compute_kiro_billable_tokens,
         default_kiro_billable_model_multipliers, default_kiro_billable_model_multipliers_json,
@@ -106,8 +106,7 @@ pub use self::{
     },
 };
 use crate::optimize::{
-    acquire_table_access_file_lock, compact_table_with_fallback, local_table_access_lock_path,
-    TableAccessMode,
+    acquire_table_access_file_lock, compact_table, local_table_access_lock_path, TableAccessMode,
 };
 
 /// Owns the LanceDB-backed storage layer for all LLM gateway admin data.
@@ -286,21 +285,15 @@ impl LlmGatewayStore {
             .await
             .context("failed to read llm gateway keys before canonical rewrite")?;
         let batch = build_keys_batch(&keys)?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         tracing::warn!(
             row_count = keys.len(),
             reasons = %reasons.join(";"),
             "rewriting llm gateway keys table to canonical non-null schema"
         );
         self.db
-            .create_table(
-                LLM_GATEWAY_KEYS_TABLE,
-                Box::new(batches) as Box<dyn RecordBatchReader + Send>,
-            )
+            .create_table(LLM_GATEWAY_KEYS_TABLE, batch)
             .mode(CreateTableMode::Overwrite)
-            .storage_option("new_table_enable_stable_row_ids", "true")
-            .storage_option("new_table_enable_v2_manifest_paths", "true")
+            .write_options(crate::storage::write_options())
             .execute()
             .await
             .context("failed to overwrite llm gateway keys table with canonical schema")?;
@@ -341,8 +334,7 @@ impl LlmGatewayStore {
     /// Ensure the keys table is in a healthy state for filtered reads.
     ///
     /// Checks fragment count and index coverage; if any rows are unindexed,
-    /// compacts multi-fragment tables and rebuilds indices. Also repairs
-    /// `frag_reuse` metadata that can go stale after delete+add cycles.
+    /// compacts multi-fragment tables and rebuilds indices.
     pub async fn repair_keys_table_for_safe_reads(&self) -> Result<()> {
         let table = self.keys_table().await?;
         let fragment_count = table
@@ -374,13 +366,9 @@ impl LlmGatewayStore {
             );
             return Ok(());
         }
-        table
-            .repair_missing_frag_reuse_index()
-            .await
-            .context("failed to repair llm gateway key-table frag_reuse metadata")?;
         if max_unindexed_rows > 0 {
             if fragment_count > 1 {
-                let action = compact_table_with_fallback(&table)
+                let action = compact_table(&table)
                     .await
                     .map_err(anyhow::Error::msg)
                     .context("failed to compact llm gateway key table for read safety")?;
@@ -431,13 +419,11 @@ impl LlmGatewayStore {
     ) -> Result<()> {
         let table = self.runtime_config_table().await?;
         let batch = build_runtime_config_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway runtime config")?;
         Ok(())
@@ -447,10 +433,8 @@ impl LlmGatewayStore {
     pub async fn create_account_group(&self, record: &LlmGatewayAccountGroupRecord) -> Result<()> {
         let table = self.account_groups_table().await?;
         let batch = build_account_groups_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         table
-            .add(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .add(batch)
             .execute()
             .await
             .context("failed to create llm gateway account group")?;
@@ -461,13 +445,11 @@ impl LlmGatewayStore {
     pub async fn upsert_account_group(&self, record: &LlmGatewayAccountGroupRecord) -> Result<()> {
         let table = self.account_groups_table().await?;
         let batch = build_account_groups_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway account group")?;
         Ok(())
@@ -548,10 +530,8 @@ impl LlmGatewayStore {
     pub async fn create_proxy_config(&self, record: &LlmGatewayProxyConfigRecord) -> Result<()> {
         let table = self.proxy_configs_table().await?;
         let batch = build_proxy_configs_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         table
-            .add(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .add(batch)
             .execute()
             .await
             .context("failed to create llm gateway proxy config")?;
@@ -562,13 +542,11 @@ impl LlmGatewayStore {
     pub async fn upsert_proxy_config(&self, record: &LlmGatewayProxyConfigRecord) -> Result<()> {
         let table = self.proxy_configs_table().await?;
         let batch = build_proxy_configs_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway proxy config")?;
         Ok(())
@@ -653,13 +631,11 @@ impl LlmGatewayStore {
     pub async fn upsert_proxy_binding(&self, record: &LlmGatewayProxyBindingRecord) -> Result<()> {
         let table = self.proxy_bindings_table().await?;
         let batch = build_proxy_bindings_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["provider_type"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway proxy binding")?;
         Ok(())
@@ -685,13 +661,11 @@ impl LlmGatewayStore {
     pub async fn upsert_key(&self, record: &LlmGatewayKeyRecord) -> Result<()> {
         let table = self.keys_table().await?;
         let batch = build_keys_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway key")?;
         self.optimize_key_table_indices().await?;
@@ -740,10 +714,8 @@ impl LlmGatewayStore {
     async fn create_key_raw(&self, record: &LlmGatewayKeyRecord) -> Result<()> {
         let table = self.keys_table().await?;
         let batch = build_keys_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         table
-            .add(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .add(batch)
             .execute()
             .await
             .context("failed to create llm gateway key")?;
@@ -926,10 +898,8 @@ impl LlmGatewayStore {
             .map_err(anyhow::Error::msg)?;
         let table = self.usage_events_table().await?;
         let batch = build_usage_events_batch(records)?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         table
-            .add(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .add(batch)
             .execute()
             .await
             .context("failed to append llm gateway usage events")?;
@@ -1162,13 +1132,11 @@ impl LlmGatewayStore {
     pub async fn upsert_token_request(&self, record: &LlmGatewayTokenRequestRecord) -> Result<()> {
         let table = self.token_requests_table().await?;
         let batch = build_token_requests_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["request_id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway token request")?;
         Ok(())
@@ -1276,13 +1244,11 @@ impl LlmGatewayStore {
     ) -> Result<()> {
         let table = self.account_contribution_requests_table().await?;
         let batch = build_account_contribution_requests_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["request_id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway account contribution request")?;
         Ok(())
@@ -1417,13 +1383,11 @@ impl LlmGatewayStore {
         let table = self.gpt2api_account_contribution_requests_table().await?;
         let batch =
             build_gpt2api_account_contribution_requests_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["request_id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert gpt2api account contribution request")?;
         Ok(())
@@ -1541,13 +1505,11 @@ impl LlmGatewayStore {
     ) -> Result<()> {
         let table = self.sponsor_requests_table().await?;
         let batch = build_sponsor_requests_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["request_id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert llm gateway sponsor request")?;
         Ok(())
@@ -3265,8 +3227,7 @@ mod tests {
         ])
         .expect("build legacy batch");
         db.create_table(LLM_GATEWAY_KEYS_TABLE, batch)
-            .storage_option("new_table_enable_stable_row_ids", "true")
-            .storage_option("new_table_enable_v2_manifest_paths", "true")
+            .write_options(crate::storage::write_options())
             .execute()
             .await
             .expect("create legacy keys table");

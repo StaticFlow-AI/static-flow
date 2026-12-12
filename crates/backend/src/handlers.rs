@@ -4337,10 +4337,10 @@ pub async fn stream_song_audio(
 ) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
     let audio = state
         .music_store
-        .get_song_audio(&id)
+        .open_song_audio(&id)
         .await
         .map_err(|e| internal_error("Failed to fetch song audio", e))?;
-    let (data, fmt) = match audio {
+    let (file, fmt) = match audio {
         Some(v) => v,
         None => {
             return Err((
@@ -4357,52 +4357,90 @@ pub async fn stream_song_audio(
         "flac" => "audio/flac",
         _ => "audio/mpeg",
     };
-    let total_len = data.len();
-
-    let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-
-    if let Some(range_str) = range_header {
-        if let Some(parsed) = parse_range_header(range_str, total_len) {
-            let (start, end) = parsed;
-            let chunk = data[start..=end].to_vec();
-            let content_range = format!("bytes {start}-{end}/{total_len}");
-            return Response::builder()
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, content_type)
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CONTENT_LENGTH, chunk.len().to_string())
-                .header(header::CONTENT_RANGE, content_range)
-                .header(header::CACHE_CONTROL, "public, max-age=86400")
-                .body(Body::from(chunk))
-                .map_err(|e| internal_error("Failed to build response", e));
-        }
-    }
-
-    Response::builder()
-        .status(StatusCode::OK)
+    let total = file.size();
+    let requested = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok());
+    let mut response = Response::builder()
         .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, total_len.to_string())
-        .header(header::CACHE_CONTROL, "public, max-age=86400")
-        .body(Body::from(data))
+        .header(header::CACHE_CONTROL, "public, max-age=86400");
+    let range = match requested.map(|value| parse_audio_range(value, total)) {
+        Some(AudioRange::Partial(range)) => {
+            response = response.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{total}", range.start, range.end - 1),
+            );
+            range
+        },
+        Some(AudioRange::Unsatisfiable) => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .body(Body::empty())
+                .map_err(|e| internal_error("Failed to build response", e));
+        },
+        _ => 0..total,
+    };
+    // Read only the requested bytes, with backpressure even for open-ended ranges.
+    let len = range.end - range.start;
+    let chunks = futures_util::stream::try_unfold((file, range), |(file, mut range)| async move {
+        if range.is_empty() {
+            return Ok::<_, std::io::Error>(None);
+        }
+        let end = range.start.saturating_add(256 * 1024).min(range.end);
+        let chunk = file
+            .read_range(range.start..end)
+            .await
+            .map_err(std::io::Error::other)?;
+        range.start = end;
+        Ok(Some((chunk, (file, range))))
+    });
+    response
+        .header(header::CONTENT_LENGTH, len)
+        .body(Body::from_stream(chunks))
         .map_err(|e| internal_error("Failed to build response", e))
 }
 
-fn parse_range_header(range_str: &str, total: usize) -> Option<(usize, usize)> {
-    let range_str = range_str.strip_prefix("bytes=")?;
-    let mut parts = range_str.splitn(2, '-');
-    let start_str = parts.next()?.trim();
-    let end_str = parts.next().unwrap_or("").trim();
-    let start: usize = start_str.parse().ok()?;
+#[derive(Debug, PartialEq, Eq)]
+enum AudioRange {
+    Full,
+    Partial(std::ops::Range<u64>),
+    Unsatisfiable,
+}
+
+fn parse_audio_range(value: &str, total: u64) -> AudioRange {
+    // Ignore malformed or multipart ranges. Only a valid but out-of-bounds
+    // single range warrants a 416 response.
+    let Some((unit, spec)) = value.split_once('=') else { return AudioRange::Full };
+    if !unit.eq_ignore_ascii_case("bytes") || spec.contains(',') {
+        return AudioRange::Full;
+    }
+    let Some((start, end)) = spec.trim().split_once('-') else { return AudioRange::Full };
+    if start.is_empty() {
+        return match end.parse::<u64>() {
+            Ok(0) => AudioRange::Unsatisfiable,
+            Ok(_) if total == 0 => AudioRange::Unsatisfiable,
+            Ok(len) => AudioRange::Partial(total.saturating_sub(len)..total),
+            Err(_) => AudioRange::Full,
+        };
+    }
+    let Ok(start) = start.parse::<u64>() else { return AudioRange::Full };
+    let end = if end.is_empty() {
+        total
+    } else {
+        let Ok(last) = end.parse::<u64>() else { return AudioRange::Full };
+        if last < start {
+            return AudioRange::Full;
+        }
+        last.saturating_add(1).min(total)
+    };
     if start >= total {
-        return None;
+        AudioRange::Unsatisfiable
+    } else {
+        AudioRange::Partial(start..end)
     }
-    let end =
-        if end_str.is_empty() { total - 1 } else { end_str.parse::<usize>().ok()?.min(total - 1) };
-    if start > end {
-        return None;
-    }
-    Some((start, end))
 }
 
 pub async fn get_song_lyrics(
@@ -5744,6 +5782,28 @@ mod tests {
         public_submit_guard::{build_submit_rate_limit_key, extract_client_ip},
         state::{ApiBehaviorRuntimeConfig, CompactionRuntimeConfig, ViewAnalyticsRuntimeConfig},
     };
+
+    #[test]
+    fn audio_ranges_are_half_open_and_bounded() {
+        use super::{
+            parse_audio_range,
+            AudioRange::{Full, Partial, Unsatisfiable},
+        };
+        for (header, expected) in [
+            ("bytes=0-0", Partial(0..1)),
+            ("bytes=90-", Partial(90..100)),
+            ("bytes=-12", Partial(88..100)),
+            ("bytes=-150", Partial(0..100)),
+            ("bytes=15-18446744073709551615", Partial(15..100)),
+            ("bytes=100-", Unsatisfiable),
+            ("bytes=-0", Unsatisfiable),
+            ("bytes=4-1", Full),
+            ("bytes=0-1,3-4", Full),
+            ("bogus", Full),
+        ] {
+            assert_eq!(parse_audio_range(header, 100), expected, "{header}");
+        }
+    }
 
     #[test]
     fn extract_client_ip_prefers_x_forwarded_for() {

@@ -3,8 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use arrow_array::{
     builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
-    Array, ArrayRef, Int32Array, RecordBatch, RecordBatchIterator, RecordBatchReader, StringArray,
-    TimestampMillisecondArray,
+    Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMillisecondArray,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Utc;
@@ -149,30 +148,20 @@ impl ArticleRequestStore {
     }
 
     async fn bootstrap_requests_table(&self) -> Result<()> {
-        let table = ensure_table(&self.db, &self.requests_table, request_schema()).await?;
-        let schema = table.schema().await.ok();
-        if schema
-            .as_ref()
-            .map(|s| s.field_with_name("parent_request_id").is_err())
-            .unwrap_or(false)
-        {
-            let new_field =
-                Arc::new(Schema::new(vec![Field::new("parent_request_id", DataType::Utf8, true)]));
-            table
-                .add_columns(lancedb::table::NewColumnTransform::AllNulls(new_field), None)
-                .await
-                .ok();
-        }
-        Ok(())
+        let table =
+            crate::storage::ensure_table(&self.db, &self.requests_table, request_schema()).await?;
+        crate::storage::ensure_text_columns(&table, &["parent_request_id"]).await
     }
 
     async fn bootstrap_ai_runs_table(&self) -> Result<()> {
-        ensure_table(&self.db, &self.ai_runs_table, request_ai_runs_schema()).await?;
+        crate::storage::ensure_table(&self.db, &self.ai_runs_table, request_ai_runs_schema())
+            .await?;
         Ok(())
     }
 
     async fn bootstrap_ai_chunks_table(&self) -> Result<()> {
-        ensure_table(&self.db, &self.ai_chunks_table, request_ai_chunks_schema()).await?;
+        crate::storage::ensure_table(&self.db, &self.ai_chunks_table, request_ai_chunks_schema())
+            .await?;
         Ok(())
     }
 
@@ -457,25 +446,6 @@ fn validate_request_transition(current: &str, next: &str) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("invalid request transition: {e}"))
 }
 
-async fn ensure_table(db: &Connection, name: &str, schema: Arc<Schema>) -> Result<Table> {
-    match db.open_table(name).execute().await {
-        Ok(t) => Ok(t),
-        Err(_) => {
-            let batch = RecordBatch::new_empty(schema.clone());
-            let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone());
-            db.create_table(name, Box::new(batches) as Box<dyn RecordBatchReader + Send>)
-                .storage_option("new_table_enable_stable_row_ids", "true")
-                .storage_option("new_table_enable_v2_manifest_paths", "true")
-                .execute()
-                .await
-                .with_context(|| format!("failed to create table {name}"))?;
-            db.open_table(name)
-                .execute()
-                .await
-                .with_context(|| format!("failed to open table {name}"))
-        },
-    }
-}
 
 fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
@@ -607,12 +577,10 @@ fn build_request_batch(r: &ArticleRequestRecord) -> Result<RecordBatch> {
 
 async fn upsert_request_record(table: &Table, record: &ArticleRequestRecord) -> Result<()> {
     let batch = build_request_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["request_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
-    merge.execute(Box::new(batches)).await?;
+    merge.execute(batch).await?;
     Ok(())
 }
 
@@ -656,12 +624,10 @@ fn build_ai_run_batch(r: &ArticleRequestAiRunRecord) -> Result<RecordBatch> {
 
 async fn upsert_ai_run_record(table: &Table, record: &ArticleRequestAiRunRecord) -> Result<()> {
     let batch = build_ai_run_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["run_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
-    merge.execute(Box::new(batches)).await?;
+    merge.execute(batch).await?;
     Ok(())
 }
 
@@ -699,12 +665,10 @@ async fn upsert_ai_chunk_record(
     record: &ArticleRequestAiRunChunkRecord,
 ) -> Result<()> {
     let batch = build_ai_chunk_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["chunk_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
-    merge.execute(Box::new(batches)).await?;
+    merge.execute(batch).await?;
     Ok(())
 }
 
@@ -968,7 +932,7 @@ mod tests {
     };
 
     use anyhow::{Context, Result};
-    use arrow_array::{RecordBatch, RecordBatchIterator, RecordBatchReader};
+    use arrow_array::RecordBatch;
     use arrow_schema::{DataType, Field, Schema, TimeUnit};
     use lancedb::connect;
 
@@ -993,8 +957,7 @@ mod tests {
             .context("failed to connect temp lancedb")?;
         let schema = legacy_request_schema();
         let batch = RecordBatch::new_empty(schema.clone());
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
-        db.create_table("article_requests", Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+        db.create_table("article_requests", batch)
             .execute()
             .await
             .context("failed to create legacy article_requests table")?;

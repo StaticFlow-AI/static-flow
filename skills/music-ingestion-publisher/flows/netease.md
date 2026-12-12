@@ -53,8 +53,8 @@ for lyrics and metadata.
 
 6. **Ingest** (with cover URL from step 5):
    ```bash
-   sf-cli write-music \
-     --db-path /mnt/wsl/data4tb/static-flow-data/lancedb-music \
+   "$SF_CLI_PATH" write-music \
+     --db-path "$MUSIC_DB_PATH" \
      --file /tmp/music/<track_id>.mp3 \
      --id "netease-<track_id>" \
      --title "<title>" --artist "<artist>" \

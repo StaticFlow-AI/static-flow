@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 
 step() {
     echo
@@ -27,12 +28,12 @@ PROFILE="${BUILD_PROFILE:-debug}"
 if [[ -z "${CLI_BIN:-}" ]]; then
     if [[ "$PROFILE" == "release" ]]; then
         step "Building sf-cli (release)"
-        cargo build --release -p sf-cli
-        CLI_BIN="./target/release/sf-cli"
+        cargo build --locked --release -p sf-cli --jobs 4
+        CLI_BIN="$CARGO_TARGET_DIR/release/sf-cli"
     else
         step "Building sf-cli (debug)"
-        cargo build -p sf-cli
-        CLI_BIN="./target/debug/sf-cli"
+        cargo build --locked -p sf-cli --jobs 4
+        CLI_BIN="$CARGO_TARGET_DIR/debug/sf-cli"
     fi
 fi
 
@@ -40,14 +41,22 @@ fi
 
 echo "Using CLI binary: $CLI_BIN"
 
-WORKDIR="${WORKDIR:-./tmp/cli-e2e-run}"
+if [[ -z "${WORKDIR:-}" ]]; then
+    # Keep the default location used by start_backend_from_tmp.sh.
+    WORKDIR="$ROOT_DIR/tmp/cli-e2e-run"
+    if [[ -d "$WORKDIR" ]]; then
+        WORKDIR="$(mktemp -d "$ROOT_DIR/tmp/cli-e2e.XXXXXX")"
+    fi
+fi
+mkdir -p "$WORKDIR"
+[[ -z "$(ls -A "$WORKDIR")" ]] || fail "WORKDIR must be empty: $WORKDIR"
 DB_PATH="$WORKDIR/lancedb"
 OUT_DIR="$WORKDIR/out"
 NOTES_DIR="$WORKDIR/notes"
 META_FILE="$WORKDIR/doc_meta.tsv"
 
-rm -rf "$WORKDIR"
-mkdir -p "$WORKDIR" "$OUT_DIR" "$NOTES_DIR"
+mkdir -p "$OUT_DIR" "$NOTES_DIR"
+ln -s "$ROOT_DIR/content/images" "$WORKDIR/assets"
 
 extract_title() {
     local file="$1"
@@ -216,25 +225,26 @@ while IFS=$'\t' read -r file category cat_desc tags summary; do
     [[ "$file" == "file" ]] && continue
     base=$(basename "$file")
     out="$NOTES_DIR/$base"
-    title=$(extract_title "$file")
+    title=$(extract_title "$file" | jq -Rs 'rtrimstr("\n")')
+    summary=$(jq -Rn --arg summary "$summary" '$summary')
     tags_yaml=$(echo "$tags" | awk -F',' '{for(i=1;i<=NF;i++){printf("\"%s\"",$i); if(i<NF) printf(", ")}}')
 
     cat > "$out" <<NOTE
 ---
-title: "$title"
-summary: "$summary"
+title: $title
+summary: $summary
 tags: [$tags_yaml]
 category: "$category"
 category_description: "$cat_desc"
 author: "boliu"
 date: "2026-02-10"
-featured_image: "../../../content/images/wallhaven-e8xrjl.png"
+featured_image: "../assets/wallhaven-e8xrjl.png"
 read_time: 5
 ---
 
 NOTE
     cat "$file" >> "$out"
-    printf '\n\n![local-sample](../../../content/images/wallhaven-k88816.jpg)\n' >> "$out"
+    printf '\n\n![local-sample](../assets/wallhaven-k88816.jpg)\n' >> "$out"
 done < "$META_FILE"
 
 step "Syncing notes directory"
@@ -353,6 +363,12 @@ set -e
 [[ "$bad_table_code" -ne 0 ]] || fail "invalid table should fail"
 grep -q "Schema columns" "$OUT_DIR/err_bad_column.log" || fail "invalid column message should include schema columns"
 grep -q "Available tables" "$OUT_DIR/err_bad_table.log" || fail "invalid table message should include available tables"
+
+step "Rewriting a verified, independent database"
+"$CLI_BIN" db --db-path "$DB_PATH" rewrite-storage --destination "$WORKDIR/rewritten"
+"$CLI_BIN" db --db-path "$DB_PATH" rewrite-storage --destination "$WORKDIR/rewritten" --verify-only
+"$CLI_BIN" api --db-path "$WORKDIR/rewritten" list-images > "$OUT_DIR/rewritten_images.json"
+assert_eq "$(jq -r .total "$OUT_DIR/api_images.json")" "$(jq -r .total "$OUT_DIR/rewritten_images.json")" "rewritten image count"
 
 step "All CLI checks passed"
 echo "Workspace: $WORKDIR"

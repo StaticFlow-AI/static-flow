@@ -8,7 +8,6 @@ PUBLIC_BUILD_SUBMODULES=(
   deps/lance
   deps/lancedb
   deps/pingora
-  patches/object_store
 )
 
 git -C "$ROOT_DIR" submodule sync -- "${PUBLIC_BUILD_SUBMODULES[@]}"

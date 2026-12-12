@@ -34,8 +34,8 @@ errors. Lyrics are still fetched from Netease via `ncmdump-cli lyric`.
 
 5. **Ingest** (with cover URL from step 2):
    ```bash
-   sf-cli write-music \
-     --db-path /mnt/wsl/data4tb/static-flow-data/lancedb-music \
+   "$SF_CLI_PATH" write-music \
+     --db-path "$MUSIC_DB_PATH" \
      --file /tmp/music/bili-<bvid>.mp3 \
      --id "bilibili-<bvid>" \
      --title "<song_title>" \
@@ -51,7 +51,7 @@ errors. Lyrics are still fetched from Netease via `ncmdump-cli lyric`.
 6. **Verify** (see `common.md`).
    If cover was not available at ingest, update it separately:
    ```bash
-   sf-cli db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb-music \
+   "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" \
      update-rows songs \
      --where "id='bilibili-<bvid>'" \
      --set "cover_image='https://i0.hdslb.com/bfs/archive/...'"
@@ -62,7 +62,7 @@ errors. Lyrics are still fetched from Netease via `ncmdump-cli lyric`.
 For ingesting multiple songs (e.g. Netease copyright-blocked list):
 
 1. Prepare list: `(song_name, artist, netease_track_id)` per song.
-2. Check existing: `sf-cli db query-rows songs --columns id --limit 1000`
+2. Check existing: `"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" query-rows songs --columns id --limit 1000`
 3. For each song not in DB:
    a. Search → select best bvid
    b. Download audio (320k mp3)

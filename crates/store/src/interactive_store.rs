@@ -1,19 +1,19 @@
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 use anyhow::{Context, Result};
 use arrow_array::{
-    builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder, UInt64Builder},
-    Array, ArrayRef, BooleanArray, Int32Array, RecordBatch, RecordBatchIterator, RecordBatchReader,
-    StringArray, TimestampMillisecondArray, UInt64Array,
+    builder::{
+        Int32Builder, LargeBinaryBuilder, StringBuilder, TimestampMillisecondBuilder, UInt64Builder,
+    },
+    Array, ArrayRef, BooleanArray, Int32Array, RecordBatch, StringArray, TimestampMillisecondArray,
+    UInt64Array,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Utc;
 use futures::TryStreamExt;
-use lance::{blob_field, BlobArrayBuilder};
 use lancedb::{
     connect,
     query::{ExecutableQuery, QueryBase, Select},
-    table::NewColumnTransform,
     Connection, Table,
 };
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ pub struct InteractiveAssetMeta {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractiveAssetBlob {
     pub meta: InteractiveAssetMeta,
-    pub bytes: Vec<u8>,
+    pub bytes: bytes::Bytes,
 }
 
 pub struct InteractivePageStore {
@@ -139,48 +139,31 @@ impl InteractivePageStore {
     }
 
     async fn bootstrap_pages_table(&self) -> Result<()> {
-        let table = ensure_table(&self.db, INTERACTIVE_PAGES_TABLE, interactive_pages_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
+        let table = crate::storage::ensure_table(
+            &self.db,
+            INTERACTIVE_PAGES_TABLE,
+            interactive_pages_schema(),
+        )
         .await?;
 
-        let schema = table.schema().await?;
-        if schema.field_with_name("content_sha256").is_err() {
-            table
-                .add_columns(
-                    NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                        "content_sha256",
-                        DataType::Utf8,
-                        true,
-                    )]))),
-                    None,
-                )
-                .await
-                .context("failed to add content_sha256 to interactive_pages")?;
-        }
-        Ok(())
+        crate::storage::ensure_text_columns(&table, &["content_sha256"]).await
     }
 
     async fn bootstrap_assets_table(&self) -> Result<()> {
-        ensure_table(&self.db, INTERACTIVE_ASSETS_TABLE, interactive_assets_schema(), &[
-            ("new_table_data_storage_version", "2.2"),
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
+        crate::storage::ensure_table(
+            &self.db,
+            INTERACTIVE_ASSETS_TABLE,
+            interactive_assets_schema(),
+        )
         .await?;
         Ok(())
     }
 
     async fn bootstrap_page_locales_table(&self) -> Result<()> {
-        ensure_table(
+        crate::storage::ensure_table(
             &self.db,
             INTERACTIVE_PAGE_LOCALES_TABLE,
             interactive_page_locales_schema(),
-            &[
-                ("new_table_enable_stable_row_ids", "true"),
-                ("new_table_enable_v2_manifest_paths", "true"),
-            ],
         )
         .await?;
         Ok(())
@@ -209,13 +192,11 @@ impl InteractivePageStore {
     pub async fn upsert_page(&self, record: &InteractivePageRecord) -> Result<()> {
         let table = self.pages_table().await?;
         let batch = build_interactive_pages_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert interactive page")?;
         Ok(())
@@ -227,24 +208,36 @@ impl InteractivePageStore {
         records: &[InteractiveAssetRecord],
     ) -> Result<()> {
         let table = self.assets_table().await?;
-        let esc = escape_literal(page_id);
-        table
-            .delete(&format!("page_id = '{esc}'"))
-            .await
-            .with_context(|| format!("failed to delete old interactive assets for `{page_id}`"))?;
-
+        let predicate = format!("page_id = '{}'", escape_literal(page_id));
         if records.is_empty() {
+            table
+                .delete(&predicate)
+                .await
+                .context("failed to clear interactive assets")?;
             return Ok(());
         }
+        let mut paths = std::collections::HashSet::new();
+        for asset in records {
+            anyhow::ensure!(asset.page_id == page_id, "asset belongs to a different page");
+            anyhow::ensure!(
+                paths.insert(&asset.logical_path),
+                "duplicate asset path {}",
+                asset.logical_path
+            );
+        }
 
+        // Replace one page in a single commit. A failed write must leave the
+        // previous page and the assets of every other page intact.
         let batch = build_interactive_assets_batch(records)?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
-        table
-            .add(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
-            .execute()
+        let mut merge = table.merge_insert(&["page_id", "logical_path"]);
+        merge
+            .when_matched_update_all(None)
+            .when_not_matched_insert_all()
+            .when_not_matched_by_source_delete(Some(predicate));
+        merge
+            .execute(batch)
             .await
-            .context("failed to insert interactive assets")?;
+            .context("failed to replace interactive assets")?;
         Ok(())
     }
 
@@ -270,13 +263,11 @@ impl InteractivePageStore {
 
         let table = self.assets_table().await?;
         let batch = build_interactive_assets_batch(records)?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["page_id", "logical_path"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert interactive assets")?;
         Ok(())
@@ -285,13 +276,11 @@ impl InteractivePageStore {
     pub async fn upsert_page_locale(&self, record: &InteractivePageLocaleRecord) -> Result<()> {
         let table = self.page_locales_table().await?;
         let batch = build_interactive_page_locales_batch(std::slice::from_ref(record))?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
         merge.when_not_matched_insert_all();
         merge
-            .execute(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+            .execute(batch)
             .await
             .context("failed to upsert interactive page locale")?;
         Ok(())
@@ -366,66 +355,41 @@ impl InteractivePageStore {
         page_id: &str,
         logical_path: &str,
     ) -> Result<Option<InteractiveAssetBlob>> {
-        let table = self.assets_table().await?;
+        let table = self.assets_table().await?.checkout_current().await?;
         let esc_page = escape_literal(page_id);
         let esc_path = escape_literal(logical_path);
 
-        let ds_wrapper = table
-            .dataset()
-            .context("interactive_assets table has no dataset")?;
-        let dataset = ds_wrapper.get().await?;
-
-        let mut scanner = dataset.scan();
-        scanner.project(&[
-            "id",
-            "page_id",
-            "logical_path",
-            "resolved_url",
-            "kind",
-            "mime_type",
-            "content_sha256",
-            "size_bytes",
-            "is_entry",
-            "http_status",
-            "etag",
-            "last_modified",
-            "created_at",
-            "updated_at",
-        ])?;
-        scanner
-            .filter(format!("page_id = '{esc_page}' AND logical_path = '{esc_path}'").as_str())?;
-        scanner.limit(Some(1), None)?;
-        scanner.with_row_id();
-        let stream = scanner.try_into_stream().await?;
-        let batch_list: Vec<RecordBatch> = stream.try_collect().await?;
-
-        let (row_id, meta) = match batch_list.first() {
-            Some(batch) if batch.num_rows() > 0 => {
-                let row_id = batch
-                    .column_by_name("_rowid")
-                    .and_then(|c| c.as_any().downcast_ref::<UInt64Array>())
-                    .map(|a| a.value(0))
-                    .context("interactive asset row missing _rowid")?;
-                let meta = batch_to_interactive_asset_meta(batch, 0)?;
-                (row_id, meta)
-            },
-            _ => return Ok(None),
+        let Some((batch, row_id)) = crate::storage::lookup_blob_row(
+            &table,
+            format!("page_id = '{esc_page}' AND logical_path = '{esc_path}'"),
+            &[
+                "id",
+                "page_id",
+                "logical_path",
+                "resolved_url",
+                "kind",
+                "mime_type",
+                "content_sha256",
+                "size_bytes",
+                "is_entry",
+                "http_status",
+                "etag",
+                "last_modified",
+                "created_at",
+                "updated_at",
+            ],
+        )
+        .await?
+        else {
+            return Ok(None);
         };
-
+        let meta = batch_to_interactive_asset_meta(&batch, 0)?;
         let started = Instant::now();
-        let blobs = Arc::new(dataset.clone())
-            .take_blobs(&[row_id], "bytes")
-            .await
-            .context("failed to read interactive asset blob")?;
-        let blob = match blobs.into_iter().next() {
-            Some(blob) => blob,
-            None => return Ok(None),
-        };
+        let blob = crate::storage::open_blob(&table, "bytes", row_id).await?;
         let bytes = blob
             .read()
             .await
-            .context("interactive asset blob read failed")?
-            .to_vec();
+            .context("interactive asset blob read failed")?;
         tracing::debug!(
             page_id,
             logical_path,
@@ -558,7 +522,7 @@ fn interactive_page_locales_schema() -> Arc<Schema> {
 }
 
 fn interactive_assets_schema() -> Arc<Schema> {
-    Arc::new(Schema::new(vec![
+    crate::storage::managed_schema(Schema::new(vec![
         Field::new("id", DataType::Utf8, false),
         Field::new("page_id", DataType::Utf8, false),
         Field::new("logical_path", DataType::Utf8, false),
@@ -571,39 +535,12 @@ fn interactive_assets_schema() -> Arc<Schema> {
         Field::new("http_status", DataType::Int32, false),
         Field::new("etag", DataType::Utf8, true),
         Field::new("last_modified", DataType::Utf8, true),
-        dedicated_blob_field("bytes", false),
+        lancedb::blob("bytes", false),
         Field::new("created_at", DataType::Timestamp(TimeUnit::Millisecond, None), false),
         Field::new("updated_at", DataType::Timestamp(TimeUnit::Millisecond, None), false),
     ]))
 }
 
-async fn ensure_table(
-    db: &Connection,
-    table_name: &str,
-    schema: Arc<Schema>,
-    storage_options: &[(&str, &str)],
-) -> Result<Table> {
-    match db.open_table(table_name).execute().await {
-        Ok(table) => Ok(table),
-        Err(_) => {
-            let batch = RecordBatch::new_empty(schema.clone());
-            let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone());
-            let mut builder =
-                db.create_table(table_name, Box::new(batches) as Box<dyn RecordBatchReader + Send>);
-            for &(k, v) in storage_options {
-                builder = builder.storage_option(k, v);
-            }
-            builder
-                .execute()
-                .await
-                .with_context(|| format!("failed to create table `{table_name}`"))?;
-            db.open_table(table_name)
-                .execute()
-                .await
-                .with_context(|| format!("failed to open table `{table_name}`"))
-        },
-    }
-}
 
 fn build_interactive_pages_batch(records: &[InteractivePageRecord]) -> Result<RecordBatch> {
     let schema = interactive_pages_schema();
@@ -715,7 +652,7 @@ fn build_interactive_assets_batch(records: &[InteractiveAssetRecord]) -> Result<
     let mut http_status = Int32Builder::new();
     let mut etag = StringBuilder::new();
     let mut last_modified = StringBuilder::new();
-    let mut bytes = BlobArrayBuilder::new(records.len());
+    let mut bytes = LargeBinaryBuilder::new();
     let mut created_at = TimestampMillisecondBuilder::new();
     let mut updated_at = TimestampMillisecondBuilder::new();
 
@@ -732,7 +669,7 @@ fn build_interactive_assets_batch(records: &[InteractiveAssetRecord]) -> Result<
         http_status.append_value(record.http_status);
         append_optional_str(&mut etag, record.etag.as_deref());
         append_optional_str(&mut last_modified, record.last_modified.as_deref());
-        bytes.push_bytes(&record.bytes)?;
+        bytes.append_value(&record.bytes);
         created_at.append_value(record.created_at);
         updated_at.append_value(record.updated_at);
     }
@@ -750,7 +687,7 @@ fn build_interactive_assets_batch(records: &[InteractiveAssetRecord]) -> Result<
         Arc::new(http_status.finish()),
         Arc::new(etag.finish()),
         Arc::new(last_modified.finish()),
-        bytes.finish()?,
+        crate::storage::blob_array(bytes.finish())?,
         Arc::new(created_at.finish()),
         Arc::new(updated_at.finish()),
     ])
@@ -940,13 +877,6 @@ fn append_optional_str(builder: &mut StringBuilder, value: Option<&str>) {
         Some(value) if !value.trim().is_empty() => builder.append_value(value),
         _ => builder.append_null(),
     }
-}
-
-fn dedicated_blob_field(name: &str, nullable: bool) -> Field {
-    let field = blob_field(name, nullable);
-    let mut metadata: HashMap<String, String> = field.metadata().clone();
-    metadata.insert("lance-encoding:blob-dedicated-size-threshold".to_string(), "1".to_string());
-    field.with_metadata(metadata)
 }
 
 fn escape_literal(value: &str) -> String {

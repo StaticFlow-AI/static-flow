@@ -282,6 +282,24 @@ pub async fn run(cli: Cli) -> Result<()> {
             DbCommands::AuditStorage {
                 table,
             } => db_manage::audit_storage(&db_path, table.as_deref()).await,
+            DbCommands::CatchUpBehaviorEvents {
+                destination,
+            } => db_manage::catch_up_behavior_events(&db_path, &destination).await,
+            DbCommands::RewriteStorage {
+                destination,
+                table,
+                verify_only,
+                batch_size,
+            } => {
+                db_manage::rewrite_storage(
+                    &db_path,
+                    &destination,
+                    table.as_deref(),
+                    verify_only,
+                    batch_size,
+                )
+                .await
+            },
             DbCommands::CountRows {
                 table,
                 where_clause,

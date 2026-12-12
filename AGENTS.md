@@ -79,7 +79,11 @@ StaticFlow uses three LanceDB roots:
   tables: `songs`, `music_plays`, `music_comments`,
   `music_wishes`, `music_wish_ai_runs`, `music_wish_ai_run_chunks`
 
-Canonical root: `/mnt/wsl/data4tb/static-flow-data`
+On WSL use `/mnt/wsl/data4tb/static-flow-data`. On the Mac the live root is
+`$HOME/static-flow-data`. Use its `lancedb`, `lancedb-comments` and `lancedb-music`
+entry points for every writer and reader, including CLI operations. They must
+resolve to the same generation as the launchd backend. The sibling
+`lancedb.world.sqlite3` is independent of the Lance tables.
 
 The local content DB `llm_gateway_*` tables are legacy/source-of-migration
 state. Current production LLM access is owned by the cloud `llm-access`
@@ -99,9 +103,18 @@ service:
 
 Current storage invariants:
 - All current production tables use stable row IDs.
-- Blob v2 tables: content DB `images.data`, `interactive_assets.bytes`;
+- New tables use the stable Lance file format, v2 manifest paths and stable row IDs.
+- Managed Blob v2 tables include content DB `images.data`, `interactive_assets.bytes`;
   music DB `songs.audio_data`.
 - `images.thumbnail` remains regular `Binary`; only original payloads use blob v2.
+
+A full upgrade uses `sf-cli db --db-path "$source" rewrite-storage --destination "$new"`
+for each database, followed by `--verify-only` and a check for concurrent writes.
+Read [the migration procedure](docs/cli-user-guide.zh.md#13-表重建与整库迁移).
+Resolve logical `_rowid` and payloads on the same pinned table. New generations
+may assign different internal IDs. Keep application IDs as durable references.
+Only run maintenance clients that understand managed blobs. Never point an
+old backend, CLI, worker or pruning job at a newly written generation.
 
 When invoking `sf-cli`, default `--db-path` should point to the content DB
 (`.../lancedb`) unless explicitly overridden.
@@ -132,7 +145,7 @@ Prefer faithful upstream/mainline behavior plus explicit data migration over
 runtime compatibility layers.
 For `sf-cli`, rebuild the CLI when the active checkout is newer than the
 existing binary, then use the rebuilt `target/release` or `target/debug`
-artifact. Do not prefer legacy `./bin/sf-cli` snapshots for
+artifact under `$CARGO_TARGET_DIR`. Do not prefer legacy `./bin/sf-cli` snapshots for
 storage-format-sensitive writes.
 
 ## Git and Cross-Repository Workflow
@@ -320,7 +333,16 @@ Key rules:
 For full cloud/AWS/Valkey/JuiceFS/systemd details and emergency recovery, see
 `docs/ops-runbook.md` and `docs/llm-access-monitor.md`.
 
-Local tmux-supervised runtime (restored via `scripts/restore_local_tmux_services.sh`;
+On macOS the persistent backend and Pingora gateway are supervised by launchd.
+Check `launchctl list | grep staticflow` and
+`lsof -nP -iTCP:39180 -sTCP:LISTEN` before a local cutover. Use a separate
+candidate port and the current release-backend artifact. Update both the
+active upstream and the first priority backend in the gateway YAML. Reload
+the verified gateway listener with SIGHUP and keep it running. Verify the
+local and public health responses and media bytes before retiring old tables.
+On this host the permanent backend runs from `bin/static-flow-backend`.
+
+WSL tmux-supervised runtime (restored via `scripts/restore_local_tmux_services.sh`;
 slot color is runtime state, not a constant — verify `conf/pingora/staticflow-gateway.yaml`,
 `39180/api/healthz`, and active tmux sessions before assuming blue vs green):
 
@@ -357,10 +379,17 @@ the active production path.
 - **Only one local Rust build/check may run at a time.** Concurrent builds can
   OOM the machine and kill the live backend. Before starting, check with
   `pgrep -af 'cargo|rustc|trunk|ld|lld|mold'`.
-- **All StaticFlow workspace Cargo artifacts must live on the large mount:**
+- **On WSL, all StaticFlow workspace Cargo artifacts must live on the large mount:**
   `CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow`.
   Confirm mount with `df -h /mnt/wsl/data4tb`. Do not grow
   `/home/ts_user/rust_pro/static_flow/target` for routine work.
+- **On macOS**, check `df -h "$HOME/static-flow-data"` and set
+  `CARGO_TARGET_DIR="$HOME/static-flow-data/cargo-target/static_flow"` for
+  StaticFlow checks, tests, CLI and backend builds. Keep the same one-build
+  limit. On macOS `pgrep -af` prints PIDs, so also inspect
+  `ps -axo pid,comm` to distinguish actual compilers from unrelated processes.
+  Resolve the current CLI under this target directory. Do not build inside
+  the checkout or use an older Linux mount path on the Mac.
 - The standalone llm-access workspace uses
   `/mnt/wsl/data4tb/static-flow-data/cargo-target/llm-access`; follow its own
   `AGENTS.md` and do not reuse StaticFlow's target directory for its builds.
@@ -388,7 +417,11 @@ the active production path.
 
 ## Testing
 ```bash
-export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow
+if [ "$(uname -s)" = Darwin ]; then
+  export CARGO_TARGET_DIR="$HOME/static-flow-data/cargo-target/static_flow"
+else
+  export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow
+fi
 
 # Run tests for specific crates
 cargo test -p static-flow-shared --jobs 8
@@ -407,7 +440,11 @@ rustfmt path/to/changed_file.rs another/path/to/changed_file.rs
 
 ## Frontend Build
 ```bash
-export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow
+if [ "$(uname -s)" = Darwin ]; then
+  export CARGO_TARGET_DIR="$HOME/static-flow-data/cargo-target/static_flow"
+else
+  export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow
+fi
 
 # Production self-hosted build (STATICFLOW_API_BASE=/api)
 bash scripts/build_frontend_selfhosted.sh
@@ -515,20 +552,20 @@ Key conventions:
 
 ## Local Dependency and Private Service Submodules
 StaticFlow tracks 12 git submodules across `deps/`, `tools/`, and `patches/`.
-Six public build submodules are required to compile the workspace
-(`scripts/init_public_build_submodules.sh`), while the remaining six are
-optional runtime services, CLI utilities, or the private `llm-access` workspace
+Five public build submodules are required to compile the workspace
+(`scripts/init_public_build_submodules.sh`), while the remaining seven are
+an archived patch, optional runtime services, utilities, or the private `llm-access` workspace
 (which is a release input and integration peer, not a StaticFlow Cargo
 dependency).
 
 | Submodule | Path | Repository | Role |
 |---|---|---|---|
-| lance | `deps/lance` | `acking-you/lance` | Public build dep (`feat/static-flow`) |
-| lancedb | `deps/lancedb` | `acking-you/lancedb` | Public build dep (`feat/static-flow`) |
+| lance | `deps/lance` | `acking-you/lance` | Public build dep (pinned upstream `main`) |
+| lancedb | `deps/lancedb` | `acking-you/lancedb` | Public build dep (pinned upstream `main`) |
 | pingora | `deps/pingora` | `acking-you/pingora` | Public build dep (`feat/static-flow`) |
 | ffmpeg-sidecar | `deps/ffmpeg-sidecar` | `acking-you/ffmpeg-sidecar` | Public build dep (media transcoding) |
 | jieba-rs | `deps/jieba-rs` | `StaticFlow-AI/jieba-rs` | Public build dep (Chinese tokenization) |
-| object_store | `patches/object_store` | `acking-you/arrow-rs-object-store` | Public build patch (`dev` branch) |
+| object_store | `patches/object_store` | `acking-you/arrow-rs-object-store` | Archived 0.12 patch, outside the current build graph |
 | llm-access | `deps/llm-access` | private `acking-you/llm-access` | Managed multi-provider LLM services + React console |
 | gpt2api_rs | `deps/gpt2api_rs` | `acking-you/gpt2api_rs` | Optional standalone GPT2API image gateway (`:18787`) |
 | juicefs | `deps/juicefs` | `acking-you/juicefs` | Optional cloud JuiceFS client build source |
@@ -578,7 +615,7 @@ conf/                Configuration files (Pingora gateway YAML templates)
 deployment-examples/ Active self-hosted & cloud systemd templates (systemd/) + legacy Nginx configs
 tools/               Third-party utility submodules (ncmdump-rs, pb-mapper)
 bin/                 Exported local binaries (ignored in git)
-patches/             Vendored crate patches (object_store)
+patches/             Archived object_store patch
 deps/                Public dependency submodules + private llm-access workspace
                      (live operator console: deps/llm-access/apps/llm-access-frontend)
 ```

@@ -18,7 +18,7 @@ reduce open file descriptors, and improve query performance.
 
 ## Database Roots
 
-All paths are relative to `DB_ROOT` (default: `/mnt/wsl/data4tb/static-flow-data`).
+Use `DB_ROOT="$HOME/static-flow-data"` on macOS and `DB_ROOT=/mnt/wsl/data4tb/static-flow-data` on WSL. Run `audit-storage` without a table argument to inventory all tables, including additional legacy tables.
 
 | DB | Path | Tables |
 |----|------|--------|
@@ -27,11 +27,10 @@ All paths are relative to `DB_ROOT` (default: `/mnt/wsl/data4tb/static-flow-data
 | Music | `$DB_ROOT/lancedb-music` | `music_comments`, `music_plays`, `music_wish_ai_run_chunks`, `music_wish_ai_runs`, `music_wishes`, `songs` |
 
 ## Preconditions
-1. Resolve CLI in this order:
-   - `./target/release/sf-cli`
-   - `./target/debug/sf-cli`
-   - `../target/release/sf-cli`
-   - `sf-cli` from `PATH`
+1. Use the current checkout and the OS-specific Cargo target from `AGENTS.md`.
+   On macOS use `$HOME/static-flow-data/cargo-target/static_flow`. Prefer the
+   freshly built `$CARGO_TARGET_DIR/release/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
+   For managed Blob v2, never use binaries built before the storage upgrade.
 2. Verify CLI works: `<cli> --help`
    - Build if needed: `cargo build -p sf-cli --release`
 3. If the checkout is newer than the chosen binary, rebuild before use.
@@ -57,16 +56,18 @@ skipped (already compact).
 For each table that needs compaction:
 
 ```bash
-<cli> db --db-path <db_path> optimize <table> --all --prune-now
+<cli> db --db-path <db_path> optimize <table> --all
 ```
 
 - `--all`: full optimization (compact fragments + rebuild indexes)
-- `--prune-now`: immediately remove old versions (older_than=0, delete_unverified=true)
-- On the current StaticFlow fork, blob v2 tables such as `songs`, `images`,
-  and `interactive_assets` are expected to compact normally.
+- Add `--prune-now` only when immediate version removal is intended and active
+  writers and snapshot readers have drained. It sets `older_than=0` and
+  `delete_unverified=true`.
+- Current Lance can compact managed Blob v2 objects directly. Never rename or
+  delete objects under `_blobs` by hand. A format change uses the
+  [offline migration procedure](../../docs/cli-user-guide.zh.md#13-表重建与整库迁移).
 
-Run tables within the same DB sequentially (they share the same lock).
-Different DBs can run in parallel.
+Run tables sequentially on the live host. Maintenance locks are per table.
 
 ### Step 3: Post-check — Verify
 
@@ -83,18 +84,15 @@ To optimize only specific DBs or tables:
 
 ```bash
 # Single table
-<cli> db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb optimize api_behavior_events --all --prune-now
+<cli> db --db-path "$DB_ROOT/lancedb" optimize api_behavior_events --all
 
 # All tables in one DB
 for t in <table_list>; do
-  <cli> db --db-path <db_path> optimize "$t" --all --prune-now
+  <cli> db --db-path <db_path> optimize "$t" --all
 done
 ```
 
 ## Safety Notes
-- Optimization is non-destructive: it merges fragments and removes old versions,
-  but never deletes current data.
-- The backend should ideally not be writing heavily during optimization to avoid
-  lock contention. Light writes (normal API traffic) are fine.
-- If optimization fails mid-way, the table remains valid — just not fully compacted.
-  Re-run to complete.
+- Pruning removes historical versions and may invalidate readers of older snapshots.
+- If a step fails, inspect the current version and index coverage before retrying.
+  Never use pruning or orphan removal as a repair for a failed compact operation.

@@ -66,12 +66,14 @@ axum = "0.7"
 tower = "0.4"
 tower-http = { version = "0.5", features = ["fs", "cors", "trace", "compression-br", "compression-gzip", "compression-zstd"] }
 better_mimalloc_rs = { version = "0.1.1", features = ["config"] }
-# LanceDB + Arrow (local forks for blob v2 compaction)
+# Embedded LanceDB and its matching Arrow ABI
 lance = { path = "deps/lance/rust/lance", default-features = false }
 lancedb = { path = "deps/lancedb/rust/lancedb" }
-arrow-array = "57.2"
-arrow-schema = "57.2"
-arrow = "57.2"
+lance-file = { path = "deps/lance/rust/lance-file" }
+lance-table = { path = "deps/lance/rust/lance-table" }
+arrow-array = "59.2.0"
+arrow-schema = "59.2.0"
+arrow = "59.2.0"
 # meilisearch-sdk = "0.25"
 
 # CLI 特定（暂时注释，Week 2 启用）
@@ -126,7 +128,19 @@ debug = true  # 保留调试信息
 [profile.dev.package."*"]
 opt-level = 2
 
-# Patch: fix object_store LocalUpload::complete() fstat-after-rename
-# failure on WSL2 9p/drvfs (NTFS mounts)
-[patch.crates-io]
-object_store = { path = "patches/object_store" }
+# Use the checked-out Lance fork for the entire LanceDB graph. Keeping this
+# override here leaves both forks directly fast-forwardable from upstream.
+[patch."https://github.com/lance-format/lance.git"]
+lance = { path = "deps/lance/rust/lance" }
+lance-arrow = { path = "deps/lance/rust/lance-arrow" }
+lance-core = { path = "deps/lance/rust/lance-core" }
+lance-datafusion = { path = "deps/lance/rust/lance-datafusion" }
+lance-datagen = { path = "deps/lance/rust/lance-datagen" }
+lance-encoding = { path = "deps/lance/rust/lance-encoding" }
+lance-file = { path = "deps/lance/rust/lance-file" }
+lance-index = { path = "deps/lance/rust/lance-index" }
+lance-io = { path = "deps/lance/rust/lance-io" }
+lance-linalg = { path = "deps/lance/rust/lance-linalg" }
+lance-namespace = { path = "deps/lance/rust/lance-namespace" }
+lance-namespace-impls = { path = "deps/lance/rust/lance-namespace-impls" }
+lance-table = { path = "deps/lance/rust/lance-table" }

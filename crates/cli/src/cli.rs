@@ -202,9 +202,7 @@ pub enum Commands {
         #[arg(long, default_value = "./data/lancedb-music")]
         db_path: PathBuf,
     },
-    /// Rebuild songs table with new schema (LargeBinary blob encoding for
-    /// audio_data). Eliminates fragment bloat by reading all rows and
-    /// re-creating the table.
+    /// Rewrite songs with stable row IDs and managed Blob v2 audio.
     RebuildSongsTable {
         /// Music LanceDB directory path.
         #[arg(long, default_value = "./data/lancedb-music")]
@@ -472,6 +470,32 @@ pub enum DbCommands {
         /// Optional table name. If omitted, audits all tables in the DB.
         #[arg(long)]
         table: Option<String>,
+    },
+    /// Copy only newly appended api_behavior_events after draining the old
+    /// writer. Reject any difference in the existing rows and verify the
+    /// result.
+    CatchUpBehaviorEvents {
+        /// Previously verified database where behavior writes are still paused.
+        #[arg(long)]
+        destination: PathBuf,
+    },
+    /// Stream the latest table snapshots into a separate local database,
+    /// rebuild indexes, and compare every value. Stop all writers before
+    /// final cutover.
+    RewriteStorage {
+        /// New database directory. Existing tables are never replaced.
+        #[arg(long)]
+        destination: PathBuf,
+        /// Process one table instead of the entire database.
+        #[arg(long)]
+        table: Option<String>,
+        /// Compare an existing destination without writing to either database.
+        #[arg(long)]
+        verify_only: bool,
+        /// Upper bound on rows per batch. Payload tables also have smaller
+        /// caps.
+        #[arg(long, default_value_t = 4096)]
+        batch_size: usize,
     },
     /// Count rows with optional SQL filter.
     CountRows {

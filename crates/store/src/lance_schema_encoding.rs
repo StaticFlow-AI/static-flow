@@ -22,7 +22,8 @@ fn low_cardinality_metadata() -> HashMap<String, String> {
     metadata
 }
 
-pub(crate) fn compressed_utf8_field(name: &str, nullable: bool) -> Field {
+/// Text payloads use the shared Zstandard compression level.
+pub fn compressed_utf8_field(name: &str, nullable: bool) -> Field {
     let mut metadata = HashMap::new();
     metadata.insert(COMPRESSION_META_KEY.to_string(), HEAVY_TEXT_COMPRESSION_SCHEME.to_string());
     metadata
@@ -30,7 +31,8 @@ pub(crate) fn compressed_utf8_field(name: &str, nullable: bool) -> Field {
     Field::new(name, DataType::Utf8, nullable).with_metadata(metadata)
 }
 
-pub(crate) fn low_cardinality_utf8_field(name: &str, nullable: bool) -> Field {
+/// Encourage dictionary encoding and compress repeated text values.
+pub fn low_cardinality_utf8_field(name: &str, nullable: bool) -> Field {
     let mut metadata = low_cardinality_metadata();
     metadata.insert(
         DICT_VALUES_COMPRESSION_META_KEY.to_string(),

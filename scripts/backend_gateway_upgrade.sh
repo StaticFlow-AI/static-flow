@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 source "$ROOT_DIR/scripts/lib_pingora_gateway_conf.sh"
 source "$ROOT_DIR/scripts/lib_backend_gateway_upgrade.sh"
 
@@ -67,8 +68,8 @@ wait_health() {
 
 build_candidate_backend() {
   log "building candidate backend artifact via cargo"
-  cargo build --profile release-backend -p static-flow-backend
-  CANDIDATE_BACKEND_BIN="$ROOT_DIR/target/release-backend/static-flow-backend"
+  cargo build --locked --profile release-backend -p static-flow-backend --jobs 1
+  CANDIDATE_BACKEND_BIN="$CARGO_TARGET_DIR/release-backend/static-flow-backend"
   [[ -x "$CANDIDATE_BACKEND_BIN" ]] || fail "missing candidate backend binary: $CANDIDATE_BACKEND_BIN"
 }
 

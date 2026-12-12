@@ -76,8 +76,8 @@ async fn main() -> Result<()> {
     tracing::info!("Frontend dist dir: {}", frontend_dist_dir);
 
     // Initialize application state
-    let app_state =
-        state::AppState::new(&db_uri, &comments_db_uri, &music_db_uri, frontend_dist_dir).await?;
+    let (app_state, behavior_flusher) =
+        state::AppState::start(&db_uri, &comments_db_uri, &music_db_uri, frontend_dist_dir).await?;
 
     // Build router
     let app_state_ref = app_state.clone();
@@ -105,7 +105,7 @@ async fn main() -> Result<()> {
         server_result = &mut server => {
             server_result??;
         }
-        signal_result = tokio::signal::ctrl_c() => {
+        signal_result = shutdown_signal() => {
             signal_result?;
             tracing::info!("shutdown signal received, stopping background tasks...");
             app_state_ref.shutdown();
@@ -135,5 +135,23 @@ async fn main() -> Result<()> {
         }
     }
 
+    // Once the router and active requests are gone, the final sender closes
+    // the channel. Wait for Lance to commit the last batch before exiting.
+    drop(app_state_ref);
+    behavior_flusher.await??;
     Ok(())
+}
+
+async fn shutdown_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
 }

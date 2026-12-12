@@ -10,10 +10,13 @@ workspace = true
 anyhow = { workspace = true }
 arrow-array = { workspace = true }
 arrow-schema = { workspace = true }
+bytes = { workspace = true }
 chrono = { workspace = true }
 fs2 = "0.4"
 futures = "0.3"
 lance = { workspace = true }
+lance-file = { workspace = true }
+lance-table = { workspace = true }
 lancedb = { workspace = true }
 rand = "0.8"
 serde = { version = "1.0", features = ["derive"] }

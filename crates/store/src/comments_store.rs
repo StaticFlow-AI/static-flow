@@ -3,8 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use anyhow::{Context, Result};
 use arrow_array::{
     builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
-    Array, ArrayRef, Int32Array, RecordBatch, RecordBatchIterator, RecordBatchReader, StringArray,
-    TimestampMillisecondArray,
+    Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMillisecondArray,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Utc;
@@ -250,11 +249,14 @@ impl CommentDataStore {
     }
 
     async fn bootstrap_tables(&self) -> Result<()> {
-        ensure_table(&self.db, &self.tasks_table, comment_task_schema()).await?;
-        ensure_table(&self.db, &self.published_table, comment_published_schema()).await?;
-        ensure_table(&self.db, &self.audit_table, comment_audit_schema()).await?;
-        ensure_table(&self.db, &self.ai_runs_table, comment_ai_runs_schema()).await?;
-        ensure_table(&self.db, &self.ai_chunks_table, comment_ai_chunks_schema()).await?;
+        crate::storage::ensure_table(&self.db, &self.tasks_table, comment_task_schema()).await?;
+        crate::storage::ensure_table(&self.db, &self.published_table, comment_published_schema())
+            .await?;
+        crate::storage::ensure_table(&self.db, &self.audit_table, comment_audit_schema()).await?;
+        crate::storage::ensure_table(&self.db, &self.ai_runs_table, comment_ai_runs_schema())
+            .await?;
+        crate::storage::ensure_table(&self.db, &self.ai_chunks_table, comment_ai_chunks_schema())
+            .await?;
         Ok(())
     }
 
@@ -852,25 +854,6 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
         .filter(|item| !item.is_empty())
 }
 
-async fn ensure_table(db: &Connection, table_name: &str, schema: Arc<Schema>) -> Result<Table> {
-    match db.open_table(table_name).execute().await {
-        Ok(table) => Ok(table),
-        Err(_) => {
-            let batch = RecordBatch::new_empty(schema.clone());
-            let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone());
-            db.create_table(table_name, Box::new(batches) as Box<dyn RecordBatchReader + Send>)
-                .storage_option("new_table_enable_stable_row_ids", "true")
-                .storage_option("new_table_enable_v2_manifest_paths", "true")
-                .execute()
-                .await
-                .with_context(|| format!("failed to create table {table_name}"))?;
-            db.open_table(table_name)
-                .execute()
-                .await
-                .with_context(|| format!("failed to open table {table_name}"))
-        },
-    }
-}
 
 fn comment_task_schema() -> Arc<Schema> {
     Arc::new(Schema::new(vec![
@@ -1238,13 +1221,11 @@ fn append_optional_ts(builder: &mut TimestampMillisecondBuilder, value: Option<i
 
 async fn upsert_comment_task_record(table: &Table, record: &CommentTaskRecord) -> Result<()> {
     let batch = build_comment_task_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["task_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
     merge
-        .execute(Box::new(batches))
+        .execute(batch)
         .await
         .context("failed to upsert comment task")?;
     Ok(())
@@ -1255,13 +1236,11 @@ async fn upsert_published_comment_record(
     record: &PublishedCommentRecord,
 ) -> Result<()> {
     let batch = build_published_comment_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["task_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
     merge
-        .execute(Box::new(batches))
+        .execute(batch)
         .await
         .context("failed to upsert published comment")?;
     Ok(())
@@ -1269,13 +1248,11 @@ async fn upsert_published_comment_record(
 
 async fn upsert_comment_audit_record(table: &Table, record: &CommentAuditRecord) -> Result<()> {
     let batch = build_comment_audit_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["log_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
     merge
-        .execute(Box::new(batches))
+        .execute(batch)
         .await
         .context("failed to upsert comment audit log")?;
     Ok(())
@@ -1283,13 +1260,11 @@ async fn upsert_comment_audit_record(table: &Table, record: &CommentAuditRecord)
 
 async fn upsert_comment_ai_run_record(table: &Table, record: &CommentAiRunRecord) -> Result<()> {
     let batch = build_comment_ai_run_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["run_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
     merge
-        .execute(Box::new(batches))
+        .execute(batch)
         .await
         .context("failed to upsert comment ai run")?;
     Ok(())
@@ -1300,13 +1275,11 @@ async fn upsert_comment_ai_chunk_record(
     record: &CommentAiRunChunkRecord,
 ) -> Result<()> {
     let batch = build_comment_ai_chunk_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     let mut merge = table.merge_insert(&["chunk_id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
     merge
-        .execute(Box::new(batches))
+        .execute(batch)
         .await
         .context("failed to upsert comment ai chunk")?;
     Ok(())

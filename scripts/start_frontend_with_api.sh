@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 FRONTEND_DIR="$ROOT_DIR/crates/frontend"
 
 BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"

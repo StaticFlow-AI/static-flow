@@ -16,9 +16,6 @@ use lancedb::{
 const DEFAULT_FRAGMENT_THRESHOLD: usize = 10;
 const MAINTENANCE_COMPACTION_BATCH_SIZE: usize = 1024;
 const MAINTENANCE_COMPACTION_THREADS: usize = 1;
-const SAFE_COMPACTION_BATCH_SIZE: usize = 8;
-const SAFE_COMPACTION_MAX_ROWS_PER_GROUP: usize = 8;
-const SAFE_COMPACTION_MAX_BYTES_PER_FILE: usize = 512 * 1024 * 1024;
 const SMALL_FRAGMENT_ROW_THRESHOLD: usize = 100_000;
 const FRAGMENT_SCAN_CONCURRENCY: usize = 32;
 
@@ -50,7 +47,6 @@ pub enum CompactAction {
     SkippedByConfig,
     SkippedBelowThreshold,
     CompactedMaintenance,
-    CompactedSafeFallback,
     CompactedPruneFailed,
     OpenFailed,
     StatsFailed,
@@ -64,7 +60,6 @@ impl CompactAction {
             Self::SkippedByConfig => "skipped_by_config",
             Self::SkippedBelowThreshold => "skipped_below_threshold",
             Self::CompactedMaintenance => "compacted_maintenance",
-            Self::CompactedSafeFallback => "compacted_safe_fallback",
             Self::CompactedPruneFailed => "compacted_prune_failed",
             Self::OpenFailed => "open_failed",
             Self::StatsFailed => "stats_failed",
@@ -148,16 +143,23 @@ async fn acquire_table_access_file_lock_inner(
     .map_err(|err| format!("table lock task join failed: {err:#}"))?
 }
 
-pub async fn compact_table_with_fallback(table: &Table) -> Result<CompactAction, String> {
+/// Let Lance eagerly remap physical-address indices and carry forward
+/// logical-ID indices in the same transaction. Never repair metadata or retry
+/// with destructive cleanup on a failed compaction.
+pub async fn compact_table(table: &Table) -> Result<CompactAction, String> {
+    let options = CompactionOptions {
+        num_threads: Some(MAINTENANCE_COMPACTION_THREADS),
+        batch_size: Some(MAINTENANCE_COMPACTION_BATCH_SIZE),
+        ..Default::default()
+    };
     table
-        .repair_missing_frag_reuse_index()
+        .optimize(OptimizeAction::Compact {
+            options,
+            remap_options: None,
+        })
         .await
-        .map_err(|err| format!("failed to repair stale frag_reuse metadata: {err:#}"))?;
-    let optimize_path = optimize_compaction_with_fallback(table).await?;
-    Ok(match optimize_path {
-        OptimizePath::Maintenance => CompactAction::CompactedMaintenance,
-        OptimizePath::SafeFallback => CompactAction::CompactedSafeFallback,
-    })
+        .map_err(|err| format!("compact failed: {err:#}"))?;
+    Ok(CompactAction::CompactedMaintenance)
 }
 
 pub async fn prune_table_versions(
@@ -322,7 +324,7 @@ pub async fn check_opened_table_and_compact(
         // Even when compaction is skipped, old versions should still be pruned
         // and lagging indices repaired through the same maintenance entrypoint.
         let pruned =
-            match prune_table_versions_with_recovery(table, config.prune_older_than_hours).await {
+            match prune_table_versions(table, config.prune_older_than_hours, false, false).await {
                 Ok(_) => true,
                 Err(err) => {
                     return finalize(
@@ -367,7 +369,7 @@ pub async fn check_opened_table_and_compact(
         );
     }
 
-    let action = match compact_table_with_fallback(table).await {
+    let action = match compact_table(table).await {
         Ok(action) => action,
         Err(err) => {
             return finalize(
@@ -382,7 +384,7 @@ pub async fn check_opened_table_and_compact(
         },
     };
 
-    if let Err(err) = prune_table_versions_with_recovery(table, config.prune_older_than_hours).await
+    if let Err(err) = prune_table_versions(table, config.prune_older_than_hours, false, false).await
     {
         return finalize(
             CompactAction::CompactedPruneFailed,
@@ -411,56 +413,6 @@ pub async fn check_opened_table_and_compact(
     finalize(action, small, max_unindexed_rows, true, true, index_optimized, None)
 }
 
-enum OptimizePath {
-    Maintenance,
-    SafeFallback,
-}
-
-async fn optimize_compaction_with_fallback(table: &Table) -> Result<OptimizePath, String> {
-    let options = maintenance_compaction_options(table).await?;
-    match table
-        .optimize(OptimizeAction::Compact {
-            options: options.clone(),
-            remap_options: None,
-        })
-        .await
-    {
-        Ok(_) => Ok(OptimizePath::Maintenance),
-        Err(err) => {
-            if !is_offset_overflow_error(&err) {
-                return Err(format!("compact failed: {err:#}"));
-            }
-
-            let options = CompactionOptions {
-                num_threads: Some(MAINTENANCE_COMPACTION_THREADS),
-                batch_size: Some(SAFE_COMPACTION_BATCH_SIZE),
-                max_rows_per_group: SAFE_COMPACTION_MAX_ROWS_PER_GROUP,
-                max_bytes_per_file: Some(SAFE_COMPACTION_MAX_BYTES_PER_FILE),
-                defer_index_remap: options.defer_index_remap,
-                ..CompactionOptions::default()
-            };
-
-            if let Err(fallback_err) = table
-                .optimize(OptimizeAction::Compact {
-                    options,
-                    remap_options: None,
-                })
-                .await
-            {
-                return Err(format!(
-                    "compact failed: {err:#}; safe compact fallback failed: {fallback_err:#}"
-                ));
-            }
-
-            Ok(OptimizePath::SafeFallback)
-        },
-    }
-}
-
-fn is_offset_overflow_error(err: &dyn std::error::Error) -> bool {
-    err.to_string().contains("Offset overflow error")
-}
-
 pub fn local_table_access_lock_path(db_uri: &str, table: &str) -> PathBuf {
     local_table_lock_path(db_uri, table, "access")
 }
@@ -470,7 +422,15 @@ pub fn local_table_rewrite_lock_path(db_uri: &str, table: &str) -> PathBuf {
 }
 
 fn local_table_lock_path(db_uri: &str, table: &str, scope: &str) -> PathBuf {
-    let table_uri = format!("{}/{}.lance", db_uri.trim_end_matches('/'), table);
+    // The stable entry point and a direct generation path must serialize on
+    // one lock even when a maintenance tool uses a different working directory.
+    let root = fs::canonicalize(db_uri.strip_prefix("file://").unwrap_or(db_uri));
+    let canonical = root
+        .as_deref()
+        .ok()
+        .and_then(|path| path.to_str())
+        .unwrap_or(db_uri);
+    let table_uri = format!("{}/{}.lance", canonical.trim_end_matches('/'), table);
     table_access_lock_path(&format!("{scope}:{table_uri}"))
 }
 
@@ -490,53 +450,6 @@ fn table_access_lock_path(lock_key: &str) -> PathBuf {
     std::env::temp_dir()
         .join("staticflow-table-locks")
         .join(format!("{label}-{hash:016x}.lock"))
-}
-
-async fn prune_table_versions_with_recovery(
-    table: &Table,
-    older_than_hours: i64,
-) -> Result<bool, String> {
-    match prune_table_versions(table, older_than_hours, false, false).await {
-        Ok(()) => Ok(false),
-        Err(err) if should_use_delete_unverified_prune_recovery(table.name(), &err) => {
-            let table_uri = table.uri().await.map_err(|fallback_err| {
-                format!(
-                    "{err}; failed to resolve table uri before delete_unverified cleanup \
-                     fallback: {fallback_err:#}"
-                )
-            })?;
-            let lock_path = table_access_lock_path(&format!("access:{table_uri}"));
-            let _file_guard =
-                acquire_table_access_file_lock(&lock_path, TableAccessMode::Exclusive)
-                    .await
-                    .map_err(|fallback_err| {
-                        format!(
-                            "{err}; failed to acquire exclusive table access lock before \
-                             delete_unverified cleanup fallback: {fallback_err}"
-                        )
-                    })?;
-            tracing::warn!(
-                table = table.name(),
-                error = %err,
-                "standard prune failed with missing manifest; retrying delete_unverified cleanup"
-            );
-            prune_table_versions(table, 0, true, false)
-                .await
-                .map(|()| true)
-                .map_err(|fallback_err| {
-                    format!("{err}; delete_unverified cleanup fallback failed: {fallback_err}")
-                })
-        },
-        Err(err) => Err(err),
-    }
-}
-
-fn should_use_delete_unverified_prune_recovery(table: &str, error: &str) -> bool {
-    if table != "llm_gateway_usage_events" {
-        return false;
-    }
-    let normalized = error.to_ascii_lowercase();
-    normalized.contains("manifest") && normalized.contains("not found")
 }
 
 async fn count_small_fragments(table: &Table) -> Result<usize, String> {
@@ -601,27 +514,6 @@ async fn optimize_dirty_indices_if_needed(
     Ok(true)
 }
 
-async fn maintenance_compaction_options(table: &Table) -> Result<CompactionOptions, String> {
-    let defer_index_remap = !table_uses_stable_row_ids(table).await?;
-    Ok(CompactionOptions {
-        num_threads: Some(MAINTENANCE_COMPACTION_THREADS),
-        batch_size: Some(MAINTENANCE_COMPACTION_BATCH_SIZE),
-        defer_index_remap,
-        ..CompactionOptions::default()
-    })
-}
-
-async fn table_uses_stable_row_ids(table: &Table) -> Result<bool, String> {
-    let ds_wrapper = table
-        .dataset()
-        .ok_or_else(|| "table has no native dataset".to_string())?;
-    let dataset = ds_wrapper
-        .get()
-        .await
-        .map_err(|err| format!("failed to load dataset: {err:#}"))?;
-    Ok(dataset.manifest().uses_stable_row_ids())
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -632,37 +524,29 @@ mod tests {
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
-    use arrow_array::{Int32Array, RecordBatch, RecordBatchIterator, RecordBatchReader};
+    use arrow_array::{Int32Array, RecordBatch};
     use arrow_schema::{DataType, Field, Schema};
     use fs2::FileExt;
     use lancedb::connect;
 
     use super::{
         check_and_compact, check_opened_table_and_compact, count_small_fragments,
-        is_offset_overflow_error, local_table_rewrite_lock_path, CompactAction, CompactConfig,
+        local_table_rewrite_lock_path, CompactAction, CompactConfig,
     };
 
-    #[derive(Debug)]
-    struct MockErr(&'static str);
-
-    impl std::fmt::Display for MockErr {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{}", self.0)
-        }
-    }
-
-    impl std::error::Error for MockErr {}
-
+    #[cfg(unix)]
     #[test]
-    fn detects_offset_overflow_error() {
-        let err = MockErr("LanceError(Arrow): Offset overflow error: 2149941176");
-        assert!(is_offset_overflow_error(&err));
-    }
-
-    #[test]
-    fn ignores_other_errors() {
-        let err = MockErr("LanceError(IO): External error");
-        assert!(!is_offset_overflow_error(&err));
+    fn maintenance_locks_follow_a_database_symlink() -> std::io::Result<()> {
+        let dir = temp_db_dir();
+        let target = dir.join("generation");
+        let alias = dir.join("lancedb");
+        std::fs::create_dir_all(&target)?;
+        std::os::unix::fs::symlink(&target, &alias)?;
+        assert_eq!(
+            local_table_rewrite_lock_path(alias.to_str().expect("UTF-8 symlink path"), "images"),
+            local_table_rewrite_lock_path(target.to_str().expect("UTF-8 database path"), "images")
+        );
+        std::fs::remove_dir_all(dir)
     }
 
     #[test]
@@ -670,7 +554,6 @@ mod tests {
         assert_eq!(CompactAction::CompactionDisabled.as_str(), "compaction_disabled");
         assert_eq!(CompactAction::SkippedByConfig.as_str(), "skipped_by_config");
         assert_eq!(CompactAction::CompactedMaintenance.as_str(), "compacted_maintenance");
-        assert_eq!(CompactAction::CompactedSafeFallback.as_str(), "compacted_safe_fallback");
         assert_eq!(CompactAction::CompactFailed.as_str(), "compact_failed");
     }
 
@@ -693,17 +576,15 @@ mod tests {
                 chunk.to_vec(),
             ))])
             .expect("batch");
-            let reader: Box<dyn RecordBatchReader + Send> =
-                Box::new(RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone()));
             if db.open_table("fragments").execute().await.is_ok() {
                 let table = db
                     .open_table("fragments")
                     .execute()
                     .await
                     .expect("open table");
-                table.add(reader).execute().await.expect("append rows");
+                table.add(batch).execute().await.expect("append rows");
             } else {
-                db.create_table("fragments", reader)
+                db.create_table("fragments", batch)
                     .execute()
                     .await
                     .expect("create table");
@@ -736,17 +617,15 @@ mod tests {
                 chunk.to_vec(),
             ))])
             .expect("batch");
-            let reader: Box<dyn RecordBatchReader + Send> =
-                Box::new(RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone()));
             if db.open_table("versions").execute().await.is_ok() {
                 let table = db
                     .open_table("versions")
                     .execute()
                     .await
                     .expect("open table");
-                table.add(reader).execute().await.expect("append rows");
+                table.add(batch).execute().await.expect("append rows");
             } else {
-                db.create_table("versions", reader)
+                db.create_table("versions", batch)
                     .execute()
                     .await
                     .expect("create table");
@@ -874,17 +753,15 @@ mod tests {
                 chunk.to_vec(),
             ))])
             .expect("batch");
-            let reader: Box<dyn RecordBatchReader + Send> =
-                Box::new(RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone()));
             if db.open_table("locked_versions").execute().await.is_ok() {
                 let table = db
                     .open_table("locked_versions")
                     .execute()
                     .await
                     .expect("open table");
-                table.add(reader).execute().await.expect("append rows");
+                table.add(batch).execute().await.expect("append rows");
             } else {
-                db.create_table("locked_versions", reader)
+                db.create_table("locked_versions", batch)
                     .execute()
                     .await
                     .expect("create table");

@@ -37,11 +37,20 @@ still use `ncmdump-cli lyric <netease_track_id>` for lyrics.
 
 1. **ncmdump-cli**: `./tools/ncmdump-rs/target/release/ncmdump-cli` or PATH.
    Build: `cargo build -p ncmdump-cli --release` (from `./tools/ncmdump-rs/`)
-2. **sf-cli**:
-   - For worker payloads: use `sf_cli_path` from the payload JSON exactly.
-   - Manual resolution: build `cargo build -p sf-cli --release`, then use `./target/release/sf-cli`
-   - Rebuild whenever the current checkout is newer than the existing binary.
-3. **Music DB**: `/mnt/wsl/data4tb/static-flow-data/lancedb-music`
+2. **sf-cli**. Workers must set `SF_CLI_PATH` and `MUSIC_DB_PATH` from the
+   exact `sf_cli_path` and `music_db_path` in their payload. Manual runs use
+   the current checkout and the build and disk checks in `AGENTS.md`. Run
+   these commands at the repository root before the flow examples.
+   ```bash
+   ROOT_DIR="$PWD"
+   source scripts/lib_staticflow_paths.sh
+   cargo build --locked -p sf-cli --release --jobs 4
+   export SF_CLI_PATH="$CARGO_TARGET_DIR/release/sf-cli"
+   export MUSIC_DB_PATH="${MUSIC_DB_PATH:-$DB_ROOT/lancedb-music}"
+   ```
+3. **Music DB**. Verify the selected path before writing. The Mac uses
+   `$HOME/static-flow-data/lancedb-music` and WSL uses
+   `/mnt/wsl/data4tb/static-flow-data/lancedb-music`.
 4. **Netease login**: `ncmdump-cli me`
 5. **Bilibili login**: `ncmdump-cli bili-me` + `ffmpeg -version`
 
@@ -76,13 +85,12 @@ dump <files>     Decrypt NCM → MP3/FLAC (-d, -r, -o, -m)
 
 - Never delete source audio files.
 - Never overwrite existing records unless user confirms.
-- **NEVER write to LanceDB directly** — always use `sf-cli write-music` for
-  ingestion. The songs table uses Lance blob v2 encoding for `audio_data`.
-  Direct writes (Python lancedb, arrow, manual RecordBatch, etc.) WILL corrupt
-  the table and require a full rebuild.
+- **Use the current sf-cli writer**. The songs table uses stable row IDs and
+  managed Blob v2 for `audio_data`. Use `write-music` for ingestion. Existing
+  IDs retain their original audio during metadata updates.
 - **Binary location**:
   - Worker runs: payload field `sf_cli_path` is the source of truth.
-  - Manual runs: rebuild `cargo build -p sf-cli --release`, then use `./target/release/sf-cli`
+  - Manual runs use the release binary built above.
   - Do not replace that with legacy `./bin/sf-cli` or stale `target/*/sf-cli` snapshots for blob v2 tables.
 - **Cover image is MANDATORY** for online tracks. Must be `https://` URL.
   Use `--cover-url` to set it during ingestion (preferred over post-write update).

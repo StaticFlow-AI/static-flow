@@ -1,21 +1,17 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex, OnceLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
 use arrow_array::{
     builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
-    Array, ArrayRef, BinaryArray, FixedSizeListArray, Float32Array, Int32Array, LargeBinaryArray,
-    ListArray, RecordBatch, RecordBatchIterator, RecordBatchReader, StringArray,
-    TimestampMillisecondArray, UInt64Array,
+    Array, ArrayRef, BinaryArray, FixedSizeListArray, Float32Array, Int32Array, ListArray,
+    RecordBatch, StringArray, TimestampMillisecondArray,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::{Duration as ChronoDuration, FixedOffset, NaiveDate, Utc};
-use fs2::FileExt;
 use futures::TryStreamExt;
 use lancedb::{
     connect,
@@ -37,8 +33,9 @@ use tokio::sync::RwLock;
 use crate::{
     lance_schema_encoding::low_cardinality_utf8_field,
     optimize::{
-        check_opened_table_and_compact, compact_table_with_fallback, prune_table_versions,
-        scan_and_compact_tables, CompactAction, CompactConfig, CompactResult,
+        acquire_table_access_file_lock, check_opened_table_and_compact, compact_table,
+        local_table_access_lock_path, prune_table_versions, scan_and_compact_tables, CompactAction,
+        CompactConfig, CompactResult, TableAccessFileGuard, TableAccessMode,
     },
 };
 
@@ -305,7 +302,7 @@ pub struct NewApiBehaviorEventInput {
 
 #[derive(Debug, Clone)]
 pub struct ImageBlob {
-    pub bytes: Vec<u8>,
+    pub bytes: bytes::Bytes,
     pub filename: String,
     pub mime_type: String,
 }
@@ -319,7 +316,6 @@ pub const CONTENT_BACKGROUND_COMPACTION_TABLE_NAMES: &[&str] =
 
 pub struct StaticFlowDataStore {
     db: Connection,
-    db_uri: String,
     articles_table: String,
     images_table: String,
     taxonomies_table: String,
@@ -342,7 +338,6 @@ impl StaticFlowDataStore {
 
         let store = Self {
             db,
-            db_uri: db_uri.to_string(),
             articles_table: "articles".to_string(),
             images_table: "images".to_string(),
             taxonomies_table: "taxonomies".to_string(),
@@ -353,6 +348,13 @@ impl StaticFlowDataStore {
         };
         store.bootstrap_tables().await?;
         Ok(store)
+    }
+
+    async fn lock_table(&self, name: &str, mode: TableAccessMode) -> Result<TableAccessFileGuard> {
+        let path = local_table_access_lock_path(self.db.uri(), name);
+        acquire_table_access_file_lock(&path, mode)
+            .await
+            .map_err(anyhow::Error::msg)
     }
 
     pub async fn articles_table(&self) -> Result<Table> {
@@ -374,103 +376,28 @@ impl StaticFlowDataStore {
     async fn taxonomies_table(&self) -> Result<Option<Table>> {
         match self.db.open_table(&self.taxonomies_table).execute().await {
             Ok(table) => Ok(Some(table)),
-            Err(_) => Ok(None),
+            Err(lancedb::Error::TableNotFound {
+                ..
+            }) => Ok(None),
+            Err(err) => Err(err).context("failed to open taxonomies table"),
         }
     }
 
     async fn bootstrap_tables(&self) -> Result<()> {
-        self.bootstrap_article_views_table().await?;
-        self.bootstrap_api_behavior_table().await?;
-        Ok(())
-    }
-
-    async fn bootstrap_article_views_table(&self) -> Result<()> {
-        self.bootstrap_aux_table(&self.article_views_table, article_view_schema(), false)
+        // CLI init creates the optional catalog. Reject an incompatible existing
+        // image table before serving traffic or starting the maintenance task.
+        match self.db.open_table(&self.images_table).execute().await {
+            Ok(table) => crate::storage::require_managed_blob(&table, "data").await?,
+            Err(lancedb::Error::TableNotFound {
+                ..
+            }) => {},
+            Err(err) => return Err(err).context("failed to open images table"),
+        }
+        crate::storage::ensure_table(&self.db, &self.article_views_table, article_view_schema())
+            .await?;
+        crate::storage::ensure_table(&self.db, &self.api_behavior_table, api_behavior_schema())
             .await?;
         Ok(())
-    }
-
-    async fn bootstrap_api_behavior_table(&self) -> Result<()> {
-        self.bootstrap_aux_table(&self.api_behavior_table, api_behavior_schema(), true)
-            .await?;
-        Ok(())
-    }
-
-    async fn bootstrap_aux_table(
-        &self,
-        table_name: &str,
-        schema: Arc<Schema>,
-        repair_api_behavior_frag_reuse: bool,
-    ) -> Result<()> {
-        match self.open_existing_aux_table(table_name).await {
-            Ok(Some(table)) => {
-                if repair_api_behavior_frag_reuse {
-                    repair_api_behavior_frag_reuse_if_needed(&table).await?;
-                }
-                Ok(())
-            },
-            Ok(None) => {
-                let batch = RecordBatch::new_empty(schema.clone());
-                let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
-                self.db
-                    .create_table(
-                        table_name,
-                        Box::new(batches) as Box<dyn RecordBatchReader + Send>,
-                    )
-                    .storage_option("new_table_enable_stable_row_ids", "true")
-                    .storage_option("new_table_enable_v2_manifest_paths", "true")
-                    .execute()
-                    .await
-                    .with_context(|| format!("failed to create {table_name} table"))?;
-                let table = self
-                    .db
-                    .open_table(table_name)
-                    .execute()
-                    .await
-                    .with_context(|| format!("failed to open {table_name} table"))?;
-                if repair_api_behavior_frag_reuse {
-                    repair_api_behavior_frag_reuse_if_needed(&table).await?;
-                }
-                Ok(())
-            },
-            Err(err) => Err(err),
-        }
-    }
-
-    async fn open_existing_aux_table(&self, table_name: &str) -> Result<Option<Table>> {
-        match self.db.open_table(table_name).execute().await {
-            Ok(table) => Ok(Some(table)),
-            Err(open_err) => {
-                let table_dir = local_table_dir(&self.db_uri, table_name);
-                if !table_dir.exists() {
-                    return Ok(None);
-                }
-                let quarantined = quarantine_zero_byte_lance_tail_files(&table_dir, table_name)
-                    .with_context(|| {
-                        format!("failed to quarantine zero-byte tail files for `{table_name}`")
-                    })?;
-                if quarantined.is_empty() {
-                    return Err(open_err)
-                        .with_context(|| format!("failed to open existing table `{table_name}`"));
-                }
-                tracing::warn!(
-                    table = table_name,
-                    quarantined_count = quarantined.len(),
-                    "quarantined zero-byte Lance tail files before retrying table open"
-                );
-                self.db
-                    .open_table(table_name)
-                    .execute()
-                    .await
-                    .map(Some)
-                    .with_context(|| {
-                        format!(
-                            "failed to reopen `{table_name}` after quarantining zero-byte tail \
-                             files"
-                        )
-                    })
-            },
-        }
     }
 
     async fn open_table(&self, table_name: &str) -> Result<Table> {
@@ -501,9 +428,9 @@ impl StaticFlowDataStore {
             return Ok(());
         }
         let _guard = self.api_behavior_gate.read().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.api_behavior_table, TableAccessMode::Shared)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.api_behavior_table, TableAccessMode::Shared)
+            .await?;
         let table = self.api_behavior_table().await?;
         let now_ms = Utc::now().timestamp_millis();
         let records: Vec<ApiBehaviorRecord> = inputs
@@ -583,9 +510,9 @@ impl StaticFlowDataStore {
         filter: Option<String>,
     ) -> Result<usize> {
         let _guard = self.api_behavior_gate.read().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.api_behavior_table, TableAccessMode::Shared)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.api_behavior_table, TableAccessMode::Shared)
+            .await?;
         let table = self.api_behavior_table().await?;
         let total = table
             .count_rows(filter)
@@ -601,9 +528,9 @@ impl StaticFlowDataStore {
         offset: Option<usize>,
     ) -> Result<Vec<ApiBehaviorEvent>> {
         let _guard = self.api_behavior_gate.read().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.api_behavior_table, TableAccessMode::Shared)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.api_behavior_table, TableAccessMode::Shared)
+            .await?;
         let table = self.api_behavior_table().await?;
         let mut q = table.query();
         if let Some(filter) = filter {
@@ -645,9 +572,9 @@ impl StaticFlowDataStore {
 
     pub async fn cleanup_api_behavior_before(&self, before_ms: i64) -> Result<usize> {
         let _guard = self.api_behavior_gate.write().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.api_behavior_table, TableAccessMode::Exclusive)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.api_behavior_table, TableAccessMode::Exclusive)
+            .await?;
         let table = self.api_behavior_table().await?;
         let filter =
             format!("occurred_at < arrow_cast({before_ms}, 'Timestamp(Millisecond, None)')");
@@ -672,11 +599,11 @@ impl StaticFlowDataStore {
     /// performance.
     pub async fn compact_api_behavior_table(&self) -> Result<CompactAction> {
         let _guard = self.api_behavior_gate.write().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.api_behavior_table, TableAccessMode::Exclusive)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.api_behavior_table, TableAccessMode::Exclusive)
+            .await?;
         let table = self.api_behavior_table().await?;
-        let action = compact_table_with_fallback(&table)
+        let action = compact_table(&table)
             .await
             .map_err(anyhow::Error::msg)
             .context("failed to compact api_behavior_events table")?;
@@ -689,11 +616,11 @@ impl StaticFlowDataStore {
 
     pub async fn compact_article_views_table(&self) -> Result<CompactAction> {
         let _guard = self.article_views_gate.write().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.article_views_table, TableAccessMode::Exclusive)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.article_views_table, TableAccessMode::Exclusive)
+            .await?;
         let table = self.article_views_table().await?;
-        let action = compact_table_with_fallback(&table)
+        let action = compact_table(&table)
             .await
             .map_err(anyhow::Error::msg)
             .context("failed to compact article_views table")?;
@@ -761,11 +688,9 @@ impl StaticFlowDataStore {
         }
 
         let _guard = self.article_views_gate.write().await;
-        let _file_guard = match acquire_table_access_file_lock(
-            &self.article_views_table,
-            TableAccessMode::Exclusive,
-        )
-        .await
+        let _file_guard = match self
+            .lock_table(&self.article_views_table, TableAccessMode::Exclusive)
+            .await
         {
             Ok(guard) => guard,
             Err(err) => {
@@ -807,11 +732,9 @@ impl StaticFlowDataStore {
         }
 
         let _guard = self.api_behavior_gate.write().await;
-        let _file_guard = match acquire_table_access_file_lock(
-            &self.api_behavior_table,
-            TableAccessMode::Exclusive,
-        )
-        .await
+        let _file_guard = match self
+            .lock_table(&self.api_behavior_table, TableAccessMode::Exclusive)
+            .await
         {
             Ok(guard) => guard,
             Err(err) => {
@@ -846,9 +769,9 @@ impl StaticFlowDataStore {
         max_daily_window_days: usize,
     ) -> Result<ArticleViewTrackResponse> {
         let _guard = self.article_views_gate.read().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.article_views_table, TableAccessMode::Shared)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.article_views_table, TableAccessMode::Shared)
+            .await?;
         let table = self.article_views_table().await?;
         let now = Utc::now();
         let now_ms = now.timestamp_millis();
@@ -924,9 +847,9 @@ impl StaticFlowDataStore {
         max_days: usize,
     ) -> Result<ArticleViewTrendResponse> {
         let _guard = self.article_views_gate.read().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.article_views_table, TableAccessMode::Shared)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.article_views_table, TableAccessMode::Shared)
+            .await?;
         let table = self.article_views_table().await?;
         let now_local = Utc::now().with_timezone(&shanghai_tz());
         let today_bucket = now_local.format("%Y-%m-%d").to_string();
@@ -960,9 +883,9 @@ impl StaticFlowDataStore {
             .with_context(|| format!("invalid day format: {day}; expected YYYY-MM-DD"))?;
 
         let _guard = self.article_views_gate.read().await;
-        let _file_guard =
-            acquire_table_access_file_lock(&self.article_views_table, TableAccessMode::Shared)
-                .await?;
+        let _file_guard = self
+            .lock_table(&self.article_views_table, TableAccessMode::Shared)
+            .await?;
         let table = self.article_views_table().await?;
         let hour_counts = fetch_article_view_hour_counts_for_day(&table, article_id, day).await?;
         let points = (0..24)
@@ -1782,90 +1705,46 @@ impl StaticFlowDataStore {
         id_or_filename: &str,
         prefer_thumbnail: bool,
     ) -> Result<Option<ImageBlob>> {
-        let table = self.images_table().await?;
-        let dataset = table
-            .dataset()
-            .context("images table has no native dataset")?
-            .get()
-            .await
-            .context("failed to load native images dataset")?;
-        let path = "id_or_filename_filter_scan";
-        let reason = format!("prefer_thumbnail={prefer_thumbnail}");
-        log_query_path("get_image", path, path, &reason);
-
+        let table = self.images_table().await?.checkout_current().await?;
         let escaped = escape_literal(id_or_filename);
-        let filter = format!("filename = '{}' OR id = '{}'", escaped, escaped);
-        let started = Instant::now();
-        let mut scanner = dataset.scan();
-        scanner.project(&["filename", "thumbnail"])?;
-        scanner.filter(filter.as_str())?;
-        scanner.limit(Some(1), None)?;
-        scanner.with_row_address();
-        let batch_list = scanner
-            .try_into_stream()
-            .await?
-            .try_collect::<Vec<_>>()
-            .await?;
-
-        let mut row_addr = None;
-        let mut filename = None;
-        let mut thumbnail = None;
-        for batch in &batch_list {
-            if batch.num_rows() == 0 {
-                continue;
-            }
-            row_addr = batch
-                .column_by_name("_rowaddr")
-                .and_then(|column| column.as_any().downcast_ref::<UInt64Array>())
-                .map(|array| array.value(0));
-            filename = batch
-                .column_by_name("filename")
-                .and_then(|column| column.as_any().downcast_ref::<StringArray>())
-                .map(|array| array.value(0).to_string());
-            thumbnail = binary_like_value(batch, "thumbnail", 0)?;
-            break;
-        }
-
-        let image = match (row_addr, filename) {
-            (Some(_), Some(name)) if prefer_thumbnail && thumbnail.is_some() => {
-                Some((thumbnail.expect("thumbnail already checked"), name))
-            },
-            (Some(addr), Some(name)) => {
-                let blobs = Arc::new(dataset.clone())
-                    .take_blobs_by_addresses(&[addr], "data")
-                    .await
-                    .context("failed to read image blob by row address")?;
-                let blob = match blobs.into_iter().next() {
-                    Some(blob) => blob,
-                    None => {
-                        log_query_result("get_image", path, 0, started.elapsed().as_millis());
-                        return Ok(None);
-                    },
-                };
-                let bytes = blob
-                    .read()
-                    .await
-                    .context("image blob read failed")?
-                    .to_vec();
-                Some((bytes, name))
-            },
-            _ => None,
+        let filter = format!("filename = '{escaped}' OR id = '{escaped}'");
+        let columns: &[&str] =
+            if prefer_thumbnail { &["filename", "thumbnail"] } else { &["filename"] };
+        let Some((batch, row_id)) =
+            crate::storage::lookup_blob_row(&table, filter, columns).await?
+        else {
+            return Ok(None);
         };
-        log_query_result(
-            "get_image",
-            path,
-            usize::from(image.is_some()),
-            started.elapsed().as_millis(),
-        );
-
-        Ok(image.map(|(bytes, filename)| ImageBlob {
-            mime_type: image_mime_type(&filename).to_string(),
+        let filename = batch
+            .column_by_name("filename")
+            .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+            .context("missing image filename")?
+            .value(0)
+            .to_owned();
+        // Thumbnail encoders always emit PNG, even for SVG and JPEG originals.
+        // Keep the original MIME type when no thumbnail was stored.
+        let thumbnail = if prefer_thumbnail {
+            let array = column(&batch, "thumbnail")?
+                .as_any()
+                .downcast_ref::<BinaryArray>()
+                .context("expected Binary images.thumbnail")?;
+            (!array.is_null(0)).then(|| bytes::Bytes::copy_from_slice(array.value(0)))
+        } else {
+            None
+        };
+        let (bytes, mime_type) = if let Some(thumbnail) = thumbnail {
+            (thumbnail, "image/png")
+        } else {
+            let file = crate::storage::open_blob(&table, "data", row_id).await?;
+            (file.read().await?, image_mime_type(&filename))
+        };
+        Ok(Some(ImageBlob {
+            mime_type: mime_type.to_owned(),
             bytes,
             filename,
         }))
     }
 }
-
 
 #[derive(Debug, Clone)]
 struct IndexDiagnostic {
@@ -2994,13 +2873,11 @@ fn build_article_view_batch(record: &ArticleViewRecord) -> Result<RecordBatch> {
 
 async fn upsert_article_view_record(table: &Table, record: &ArticleViewRecord) -> Result<()> {
     let batch = build_article_view_batch(record)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
 
     let mut merge = table.merge_insert(&["id"]);
     merge.when_matched_update_all(None);
     merge.when_not_matched_insert_all();
-    merge.execute(Box::new(batches)).await?;
+    merge.execute(batch).await?;
     Ok(())
 }
 
@@ -3080,10 +2957,8 @@ async fn append_api_behavior_records(table: &Table, records: &[ApiBehaviorRecord
         return Ok(());
     }
     let batch = build_api_behavior_batch_multi(records)?;
-    let schema = batch.schema();
-    let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
     table
-        .add(Box::new(batches) as Box<dyn RecordBatchReader + Send>)
+        .add(batch)
         .execute()
         .await
         .context("failed to append api behavior records")?;
@@ -3296,17 +3171,6 @@ fn timestamp_ms_array<'a>(
         .with_context(|| format!("column {name} is not TimestampMillisecondArray"))
 }
 
-fn binary_like_value(batch: &RecordBatch, name: &str, row: usize) -> Result<Option<Vec<u8>>> {
-    let column = column(batch, name)?;
-    if let Some(array) = column.as_any().downcast_ref::<BinaryArray>() {
-        return Ok((!array.is_null(row)).then(|| array.value(row).to_vec()));
-    }
-    if let Some(array) = column.as_any().downcast_ref::<LargeBinaryArray>() {
-        return Ok((!array.is_null(row)).then(|| array.value(row).to_vec()));
-    }
-    Err(anyhow::anyhow!("column {name} is not BinaryArray/LargeBinaryArray"))
-}
-
 fn column<'a>(batch: &'a RecordBatch, name: &str) -> Result<&'a ArrayRef> {
     let idx = batch
         .schema()
@@ -3458,155 +3322,6 @@ fn open_failed_compact_result(table: &str, err: anyhow::Error) -> CompactResult 
         index_optimized: false,
         error: Some(format!("open failed: {err:#}")),
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum TableAccessMode {
-    Shared,
-    Exclusive,
-}
-
-struct TableAccessFileGuard {
-    file: File,
-}
-
-impl Drop for TableAccessFileGuard {
-    fn drop(&mut self) {
-        let _ = self.file.unlock();
-    }
-}
-
-async fn acquire_table_access_file_lock(
-    table: &str,
-    mode: TableAccessMode,
-) -> Result<TableAccessFileGuard> {
-    let table = table.to_string();
-    tokio::task::spawn_blocking(move || -> Result<TableAccessFileGuard> {
-        let path = table_access_lock_path(&table);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("failed to create table lock dir `{}`", parent.display())
-            })?;
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(&path)
-            .with_context(|| format!("failed to open table lock file `{}`", path.display()))?;
-        match mode {
-            TableAccessMode::Shared => file
-                .lock_shared()
-                .with_context(|| format!("failed to acquire shared lock for `{table}`"))?,
-            TableAccessMode::Exclusive => file
-                .lock_exclusive()
-                .with_context(|| format!("failed to acquire exclusive lock for `{table}`"))?,
-        }
-        Ok(TableAccessFileGuard {
-            file,
-        })
-    })
-    .await
-    .context("table lock task join failed")?
-}
-
-fn table_access_lock_path(table: &str) -> PathBuf {
-    std::env::temp_dir()
-        .join("staticflow-table-locks")
-        .join(format!("{table}.lock"))
-}
-
-fn local_table_dir(db_uri: &str, table_name: &str) -> PathBuf {
-    Path::new(db_uri).join(format!("{table_name}.lance"))
-}
-
-fn zero_byte_tail_quarantine_root(table_dir: &Path) -> PathBuf {
-    let db_root = table_dir.parent().unwrap_or(table_dir);
-    db_root
-        .parent()
-        .unwrap_or(db_root)
-        .join("recovery-quarantine")
-}
-
-fn quarantine_zero_byte_lance_tail_files(
-    table_dir: &Path,
-    table_name: &str,
-) -> Result<Vec<PathBuf>> {
-    let mut zero_byte_files = Vec::new();
-    for relative_dir in ["_versions", "_transactions", "_indices", "data"] {
-        let scan_dir = table_dir.join(relative_dir);
-        collect_zero_byte_files(&scan_dir, &mut zero_byte_files)?;
-    }
-    if zero_byte_files.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .context("system clock is before UNIX_EPOCH")?
-        .as_secs();
-    let quarantine_dir =
-        zero_byte_tail_quarantine_root(table_dir).join(format!("{table_name}-zero-byte-{stamp}"));
-    let mut moved = Vec::with_capacity(zero_byte_files.len());
-    for path in zero_byte_files {
-        let relative = path
-            .strip_prefix(table_dir)
-            .with_context(|| format!("failed to relativize `{}`", path.display()))?;
-        let destination = quarantine_dir.join(relative);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("failed to create quarantine dir `{}`", parent.display())
-            })?;
-        }
-        fs::rename(&path, &destination).with_context(|| {
-            format!(
-                "failed to move zero-byte Lance tail file `{}` to `{}`",
-                path.display(),
-                destination.display()
-            )
-        })?;
-        moved.push(destination);
-    }
-    Ok(moved)
-}
-
-fn collect_zero_byte_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    if !dir.exists() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)
-        .with_context(|| format!("failed to read Lance tail dir `{}`", dir.display()))?
-    {
-        let entry =
-            entry.with_context(|| format!("failed to read entry under `{}`", dir.display()))?;
-        let path = entry.path();
-        let metadata = entry
-            .metadata()
-            .with_context(|| format!("failed to stat `{}`", path.display()))?;
-        if metadata.is_dir() {
-            collect_zero_byte_files(&path, out)?;
-        } else if metadata.is_file() && metadata.len() == 0 {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-async fn repair_api_behavior_frag_reuse_if_needed(table: &Table) -> Result<()> {
-    if table
-        .repair_missing_frag_reuse_index()
-        .await
-        .with_context(|| {
-            format!("failed to repair stale frag_reuse metadata for `{}`", table.name())
-        })?
-    {
-        tracing::warn!(
-            table = table.name(),
-            "Repaired stale frag_reuse metadata for api_behavior_events"
-        );
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -4233,10 +3948,9 @@ mod tests {
         alternate_embedding_language, api_behavior_schema, choose_primary_search_language,
         cosine_similarity, extract_highlight, extract_semantic_highlight,
         find_case_insensitive_match_range, is_pure_english_query, lookup_cached_index_diagnostic,
-        plan_batched_semantic_highlights, quarantine_zero_byte_lance_tail_files,
-        select_best_semantic_highlight, semantic_query_tokens, split_text_by_sentence_or_size,
-        store_cached_index_diagnostic, table_uses_stable_row_ids, vector_column_for_language,
-        zero_byte_tail_quarantine_root, CompactAction, IndexDiagnostic, IndexDiagnosticCacheKey,
+        plan_batched_semantic_highlights, select_best_semantic_highlight, semantic_query_tokens,
+        split_text_by_sentence_or_size, store_cached_index_diagnostic, table_uses_stable_row_ids,
+        vector_column_for_language, CompactAction, IndexDiagnostic, IndexDiagnosticCacheKey,
         NewApiBehaviorEventInput, SearchArticleRow, StaticFlowDataStore, TextEmbeddingLanguage,
         CONTENT_COMPACTION_TABLE_NAMES, CONTENT_TABLE_NAMES, DEFAULT_SEARCH_LIMIT,
         ENHANCED_HIGHLIGHT_MAX_CANDIDATES, ENHANCED_HIGHLIGHT_MAX_DEEP_ROWS,
@@ -4425,49 +4139,6 @@ mod tests {
             .expect("api_behavior_events table should exist after connect");
 
         fs::remove_dir_all(&dir).expect("cleanup temp db dir");
-    }
-
-    #[test]
-    fn quarantine_zero_byte_lance_tail_files_moves_only_zero_byte_tail_files() {
-        let root = temp_db_dir();
-        let table_dir = root.join("api_behavior_events.lance");
-        fs::create_dir_all(table_dir.join("_versions")).expect("create versions dir");
-        fs::create_dir_all(table_dir.join("_transactions")).expect("create transactions dir");
-        fs::create_dir_all(table_dir.join("data")).expect("create data dir");
-        fs::create_dir_all(table_dir.join("_indices/nested")).expect("create indices dir");
-        fs::create_dir_all(table_dir.join("notes")).expect("create non-tail dir");
-
-        fs::write(table_dir.join("_versions/zero.manifest"), b"").expect("write zero manifest");
-        fs::write(table_dir.join("_transactions/zero.txn"), b"").expect("write zero txn");
-        fs::write(table_dir.join("data/zero.lance"), b"").expect("write zero data");
-        fs::write(table_dir.join("_indices/nested/zero.idx"), b"").expect("write zero index");
-        fs::write(table_dir.join("_versions/live.manifest"), b"ok").expect("write live manifest");
-        fs::write(table_dir.join("notes/ignore.txt"), b"").expect("write ignored file");
-
-        let moved = quarantine_zero_byte_lance_tail_files(&table_dir, "api_behavior_events")
-            .expect("quarantine zero-byte files");
-        assert_eq!(moved.len(), 4);
-        assert!(!table_dir.join("_versions/zero.manifest").exists());
-        assert!(!table_dir.join("_transactions/zero.txn").exists());
-        assert!(!table_dir.join("data/zero.lance").exists());
-        assert!(!table_dir.join("_indices/nested/zero.idx").exists());
-        assert!(table_dir.join("_versions/live.manifest").exists());
-        assert!(table_dir.join("notes/ignore.txt").exists());
-
-        let quarantine_root = zero_byte_tail_quarantine_root(&table_dir);
-        let mut found = 0usize;
-        for entry in fs::read_dir(&quarantine_root).expect("read quarantine root") {
-            let path = entry.expect("quarantine entry").path();
-            if path.is_dir() {
-                found += usize::from(path.join("_versions/zero.manifest").exists());
-                found += usize::from(path.join("_transactions/zero.txn").exists());
-                found += usize::from(path.join("data/zero.lance").exists());
-                found += usize::from(path.join("_indices/nested/zero.idx").exists());
-            }
-        }
-        assert_eq!(found, 4);
-
-        fs::remove_dir_all(&root).expect("cleanup temp db dir");
     }
 
     #[test]
@@ -4697,10 +4368,7 @@ mod tests {
         let action = compactor
             .expect("compactor task")
             .expect("compactor success");
-        assert!(matches!(
-            action,
-            CompactAction::CompactedMaintenance | CompactAction::CompactedSafeFallback
-        ));
+        assert!(matches!(action, CompactAction::CompactedMaintenance));
 
         let total_after = store
             .count_api_behavior_events_with_filter(None)

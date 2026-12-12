@@ -1,3 +1,5 @@
+mod rewrite;
+
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
@@ -6,44 +8,41 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use arrow::{compute::cast, util::pretty::pretty_format_batches};
 use arrow_array::{
-    Array, ArrayRef, BinaryArray, FixedSizeListArray, LargeBinaryArray, RecordBatch,
-    RecordBatchIterator, RecordBatchReader, StringArray, TimestampMillisecondArray, UInt64Array,
+    Array, ArrayRef, BinaryArray, FixedSizeListArray, LargeBinaryArray, RecordBatch, StringArray,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Duration as ChronoDuration;
-use futures::{TryStreamExt, future::try_join_all};
-use lance::{
-    BlobArrayBuilder,
-    dataset::{ColumnAlteration, Dataset},
-    datatypes::BlobHandling,
-};
+use futures::TryStreamExt;
+use lance::dataset::ColumnAlteration;
 use lancedb::{
-    Connection, Table,
     query::{ExecutableQuery, QueryBase, Select},
     table::{OptimizeAction, OptimizeOptions},
+    Connection, Table,
 };
-use static_flow_embedding::{TextEmbeddingLanguage, embed_image_bytes, embed_text_with_language};
+use rewrite::rebuild_table_into_temp_db;
+pub use rewrite::{catch_up_behavior_events, rewrite_storage};
+use static_flow_embedding::{embed_image_bytes, embed_text_with_language, TextEmbeddingLanguage};
 use static_flow_store::{
     article_request_store::request_ai_chunks_schema,
     comments_store::comment_ai_chunks_schema,
     image_vector_maintenance::{
+        build_image_vector_update_batch, reembed_image_vectors as reembed_image_vectors_in_table,
         ImageReembedOptions, ImageReembedScope,
-        reembed_image_vectors as reembed_image_vectors_in_table,
     },
     lancedb_api::api_behavior_schema,
     llm_gateway_store::{
+        now_ms, query_usage_event_rebuild_rows_from_connection, LlmGatewayStore,
         DEFAULT_LLM_GATEWAY_USAGE_EVENT_DETAIL_RETENTION_DAYS, LLM_GATEWAY_USAGE_EVENTS_TABLE,
-        LlmGatewayStore, now_ms, query_usage_event_rebuild_rows_from_connection,
     },
     music_wish_store::wish_ai_chunks_schema,
     optimize::{
-        TableAccessFileGuard, TableAccessMode, acquire_table_access_file_lock,
-        compact_table_with_fallback, local_table_access_lock_path, local_table_rewrite_lock_path,
-        prune_table_versions,
+        acquire_table_access_file_lock, compact_table, local_table_access_lock_path,
+        local_table_rewrite_lock_path, prune_table_versions, TableAccessFileGuard, TableAccessMode,
     },
+    storage,
 };
 
 use crate::{
@@ -52,7 +51,7 @@ use crate::{
         connect_db, ensure_fts_index, ensure_scalar_index, ensure_table, ensure_vector_index,
         upsert_articles, upsert_images,
     },
-    schema::{ArticleRecord, ImageRecord, article_schema, image_schema, taxonomy_schema},
+    schema::{article_schema, image_schema, taxonomy_schema, ArticleRecord, ImageRecord},
     utils::rasterize_svg_for_embedding,
 };
 
@@ -65,13 +64,15 @@ struct TablePolicy {
     scalar_indexes: &'static [&'static str],
     vector_indexes: &'static [&'static str],
     fts_indexes: &'static [&'static str],
-    storage_options: &'static [(&'static str, &'static str)],
 }
 
 #[derive(Debug)]
 struct TableStorageAudit {
     table: String,
     stable_row_ids: bool,
+    format: &'static str,
+    v2_manifest_paths: bool,
+    managed_blobs: bool,
     row_count: usize,
     version: u64,
     fragments: usize,
@@ -157,7 +158,10 @@ pub async fn audit_storage(db_path: &Path, table: Option<&str>) -> Result<()> {
 
     let mut audits = Vec::with_capacity(table_names.len());
     for table_name in table_names {
-        let table = open_table(&db, &table_name).await?;
+        let table = open_table(&db, &table_name)
+            .await?
+            .checkout_current()
+            .await?;
         audits.push(audit_one_table(&table).await?);
     }
 
@@ -167,9 +171,13 @@ pub async fn audit_storage(db_path: &Path, table: Option<&str>) -> Result<()> {
         let indexes =
             if audit.indexes.is_empty() { "none".to_string() } else { audit.indexes.join(", ") };
         tracing::info!(
-            "- {} | stable_row_ids={} | rows={} | version={} | fragments={} | indexes={}",
+            "- {} | stable_row_ids={} | format={} | v2_manifest_paths={} | managed_blobs={} | \
+             rows={} | version={} | fragments={} | indexes={}",
             audit.table,
             audit.stable_row_ids,
+            audit.format,
+            audit.v2_manifest_paths,
+            audit.managed_blobs,
             audit.row_count,
             audit.version,
             audit.fragments,
@@ -452,9 +460,7 @@ pub async fn optimize_table(db_path: &Path, table: &str, all: bool, prune_now: b
             .map_err(anyhow::Error::msg)?;
 
     if all {
-        let action = compact_table_with_fallback(&table)
-            .await
-            .map_err(anyhow::Error::msg)?;
+        let action = compact_table(&table).await.map_err(anyhow::Error::msg)?;
         let _ = table
             .optimize(OptimizeAction::Index(OptimizeOptions::default()))
             .await?;
@@ -540,51 +546,42 @@ pub async fn cleanup_orphans(db_path: &Path, table: Option<&str>) -> Result<()> 
 pub async fn reembed_svg_images(db_path: &Path, limit: Option<usize>, dry_run: bool) -> Result<()> {
     let db = connect_db(db_path).await?;
     let table = open_table(&db, "images").await?;
-    let dataset = table
+    let snapshot = table.checkout_current().await?;
+    let dataset = snapshot
         .dataset()
         .ok_or_else(|| anyhow!("table `images` has no native dataset"))?
         .get()
         .await
         .context("failed to load images dataset for SVG re-embed")?;
     let mut scanner = dataset.scan();
-    scanner.project(&["id", "filename", "data", "thumbnail", "metadata", "created_at"])?;
+    scanner
+        .project(&["id", "filename", "metadata"])?
+        .with_row_id()
+        .batch_size(32);
     scanner.filter("filename LIKE '%.svg' OR filename LIKE '%.SVG'")?;
-    scanner.blob_handling(BlobHandling::AllBinary);
-    let batches = scanner
-        .try_into_stream()
-        .await?
-        .try_collect::<Vec<_>>()
-        .await?;
-
-    if batches.is_empty() {
-        tracing::info!("No SVG rows found in `images`.");
-        return Ok(());
-    }
-
-    let mut updates = Vec::<ImageRecord>::new();
+    let mut batches = scanner.try_into_stream().await?;
     let mut scanned = 0usize;
     let mut candidates = 0usize;
     let mut skipped_rasterize = 0usize;
 
-    for batch in &batches {
-        let ids = downcast_string(batch, "id")?;
-        let filenames = downcast_string(batch, "filename")?;
-        let metadata = downcast_string(batch, "metadata")?;
-        let created = downcast_timestamp_ms(batch, "created_at")?;
-
+    while let Some(batch) = batches.try_next().await? {
+        if limit.is_some_and(|max| candidates >= max) {
+            break;
+        }
+        let ids = downcast_string(&batch, "id")?;
+        let filenames = downcast_string(&batch, "filename")?;
+        let metadata = downcast_string(&batch, "metadata")?;
+        let payloads = storage::fetch_payloads(&snapshot, "data", &batch).await?;
+        let mut updates = Vec::new();
+        let mut updated_metadata = Vec::new();
         for row in 0..batch.num_rows() {
-            scanned += 1;
-            if let Some(max) = limit {
-                if candidates >= max {
-                    break;
-                }
+            if limit.is_some_and(|max| candidates >= max) {
+                break;
             }
-
-            let filename = filenames.value(row).to_string();
-            let bytes = binary_like_value(batch, "data", row)?.to_vec();
-            let Some(rasterized) =
-                rasterize_svg_for_embedding(Path::new(&filename), bytes.as_slice())?
-            else {
+            scanned += 1;
+            let filename = filenames.value(row);
+            let bytes = payloads.value(row);
+            let Some(rasterized) = rasterize_svg_for_embedding(Path::new(filename), bytes)? else {
                 skipped_rasterize += 1;
                 continue;
             };
@@ -601,27 +598,16 @@ pub async fn reembed_svg_images(db_path: &Path, limit: Option<usize>, dry_run: b
             metadata_value["height"] = serde_json::json!(rasterized.height);
             metadata_value["embedding_input"] = serde_json::json!("svg_rasterized_png");
 
-            let thumbnail = binary_like_value_opt(batch, "thumbnail", row)?;
-
-            updates.push(ImageRecord {
-                id: ids.value(row).to_string(),
-                filename,
-                data: bytes,
-                thumbnail,
-                vector: match embed_image_bytes(&rasterized.png_bytes) {
-                    Ok(vector) => Some(vector),
-                    Err(err) => {
-                        tracing::warn!(
-                            "Failed to embed rasterized SVG {}; writing NULL vector: {}",
-                            ids.value(row),
-                            err
-                        );
-                        None
-                    },
-                },
-                metadata: metadata_value.to_string(),
-                created_at: created.value(row),
-            });
+            if !dry_run {
+                let vector = embed_image_bytes(&rasterized.png_bytes)
+                    .with_context(|| format!("failed to embed SVG {}", ids.value(row)))?;
+                updates.push((ids.value(row).to_owned(), Some(vector)));
+                updated_metadata.push(metadata_value.to_string());
+            }
+        }
+        if !updates.is_empty() {
+            let batch = build_image_vector_update_batch(&updates, Some(&updated_metadata))?;
+            storage::update_metadata(&table, batch).await?;
         }
     }
 
@@ -644,14 +630,7 @@ pub async fn reembed_svg_images(db_path: &Path, limit: Option<usize>, dry_run: b
         return Ok(());
     }
 
-    for chunk in updates.chunks(32) {
-        upsert_images(&table, chunk).await?;
-    }
-
-    if let Err(err) = ensure_vector_index(&table, "vector").await {
-        tracing::warn!("Failed to ensure vector index after SVG re-embed: {err}");
-    }
-
+    ensure_vector_index(&table, "vector").await?;
     tracing::info!(
         "SVG re-embed completed: updated={}, scanned={}, skipped_rasterize={}",
         candidates,
@@ -926,11 +905,9 @@ async fn apply_article_vector_updates(
     for chunk in updates.chunks(32) {
         let batch =
             build_article_vector_update_batch(vector_column, vector_dim, chunk, updated_at_ms)?;
-        let schema = batch.schema();
-        let batches = arrow_array::RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
         let mut merge = table.merge_insert(&["id"]);
         merge.when_matched_update_all(None);
-        merge.execute(Box::new(batches)).await?;
+        merge.execute(batch).await?;
     }
 
     Ok(())
@@ -1034,7 +1011,7 @@ pub async fn rebuild_article_views_stable(db_path: &Path, force: bool) -> Result
 }
 
 pub async fn migrate_images_blob_v2(db_path: &Path, force: bool, batch_size: usize) -> Result<()> {
-    rebuild_table_with_target_schema(db_path, "images", image_schema(), force, batch_size).await
+    rebuild_table_stable(db_path, "images", force, batch_size).await
 }
 
 pub async fn repair_legacy_blob_filenames(
@@ -1048,8 +1025,11 @@ pub async fn repair_legacy_blob_filenames(
     if !schema_requires_blob_v2_storage(schema.as_ref()) {
         bail!("table `{table_name}` does not contain blob v2 columns");
     }
-    if !table_uses_blob_v2_storage(&table).await? {
-        bail!("table `{table_name}` does not use blob v2 data storage version 2.2");
+    if storage::has_managed_blobs(&schema) {
+        bail!("table `{table_name}` uses managed blobs and has no legacy names to repair");
+    }
+    if !table_uses_current_format(&table).await? {
+        bail!("table `{table_name}` does not use file format {}", storage::file_version());
     }
 
     let data_dir = db_path.join(format!("{table_name}.lance")).join("data");
@@ -1134,7 +1114,7 @@ pub async fn rebuild_table_stable(
     let db = connect_db(db_path).await?;
     let table = open_table(&db, table_name).await?;
     let current_schema = table.schema().await?;
-    let target_schema = managed_table_target_schema(table_name).unwrap_or(current_schema);
+    let target_schema = rewrite::target_schema(table_name, current_schema.as_ref())?;
     rebuild_table_with_target_schema(db_path, table_name, target_schema, force, batch_size).await
 }
 
@@ -1151,13 +1131,15 @@ async fn rebuild_table_with_target_schema(
     let already_stable = table_uses_stable_row_ids(&table).await?;
     let schema_matches =
         schema_is_compatible_with_target(current_schema.as_ref(), target_schema.as_ref());
-    if already_stable && schema_matches && !force {
+    if already_stable && schema_matches && table_uses_current_format(&table).await? && !force {
         tracing::info!(
             "`{table_name}` already matches the requested stable schema; nothing to do."
         );
         return Ok(());
     }
 
+    let table = table.checkout_current().await?;
+    rewrite::require_untagged(&table).await?;
     let row_count_before = table
         .count_rows(None)
         .await
@@ -1170,11 +1152,7 @@ async fn rebuild_table_with_target_schema(
     if !original_dir.exists() {
         bail!("expected table directory at `{}`", original_dir.display());
     }
-    if tmp_db_path.exists() {
-        fs::remove_dir_all(&tmp_db_path).with_context(|| {
-            format!("failed to remove stale rebuild temp dir `{}`", tmp_db_path.display())
-        })?;
-    }
+    fs::create_dir(&tmp_db_path).context("failed to reserve an unused rebuild directory")?;
 
     tracing::info!(
         "Rebuilding `{table_name}` with target schema. rows={} backup=`{}` tmp_db=`{}` \
@@ -1190,24 +1168,9 @@ async fn rebuild_table_with_target_schema(
         rebuild_table_into_temp_db(&table, &target_schema, &tmp_db_path, table_name, batch_size)
             .await?;
         let tmp_db = connect_db(&tmp_db_path).await?;
-        ensure_indexes_for_table(&tmp_db, table_name).await?;
         let tmp_table = open_table(&tmp_db, table_name).await?;
-        let tmp_count = tmp_table
-            .count_rows(None)
-            .await
-            .with_context(|| format!("failed to count rebuilt temp `{table_name}` rows"))?
-            as usize;
-        if tmp_count != row_count_before {
-            bail!(
-                "rebuilt temp `{table_name}` row count mismatch: before={} after={}",
-                row_count_before,
-                tmp_count
-            );
-        }
-        if !table_uses_stable_row_ids(&tmp_table).await? {
-            bail!("rebuilt temp `{table_name}` still does not use stable row ids");
-        }
-        validate_table_layout(&tmp_table, &target_schema, "rebuilt temp").await?;
+        rewrite::build_indexes(&table, &tmp_table).await?;
+        rewrite::verify(&table, &tmp_table, &target_schema, batch_size).await?;
         Ok::<(), anyhow::Error>(())
     }
     .await;
@@ -1223,6 +1186,11 @@ async fn rebuild_table_with_target_schema(
             .ok_or_else(|| anyhow!("invalid backup path `{}`", backup_dir.display()))?,
     )
     .with_context(|| format!("failed to create backup parent for `{}`", backup_dir.display()))?;
+    if backup_dir.try_exists()? {
+        bail!("refusing to overwrite backup {}", backup_dir.display());
+    }
+    rewrite::require_untagged(&table).await?;
+    rewrite::check_version(&db, table_name, table.version().await?).await?;
     fs::rename(&original_dir, &backup_dir).with_context(|| {
         format!("failed to move `{}` to backup `{}`", original_dir.display(), backup_dir.display())
     })?;
@@ -1323,14 +1291,7 @@ pub async fn rebuild_llm_gateway_usage_events(
         .with_context(|| format!("failed to count source usage-events table `{source_table}`"))?
         as usize;
     let tmp_db_path = temp_rebuild_db_path(db_path, LLM_GATEWAY_USAGE_EVENTS_TABLE)?;
-    if tmp_db_path.exists() {
-        fs::remove_dir_all(&tmp_db_path).with_context(|| {
-            format!(
-                "failed to remove stale llm gateway rebuild temp dir `{}`",
-                tmp_db_path.display()
-            )
-        })?;
-    }
+    fs::create_dir(&tmp_db_path).context("failed to reserve an unused rebuild directory")?;
 
     let tmp_uri = tmp_db_path.to_string_lossy().to_string();
     let tmp_store = LlmGatewayStore::connect(&tmp_uri).await?;
@@ -1379,14 +1340,7 @@ pub async fn rebuild_llm_gateway_usage_events(
             .and_then(|value| value.to_str())
             .unwrap_or("llm-gateway-usage-rebuild")
     ));
-    if stable_tmp_db_path.exists() {
-        fs::remove_dir_all(&stable_tmp_db_path).with_context(|| {
-            format!(
-                "failed to remove stale llm gateway stable temp dir `{}`",
-                stable_tmp_db_path.display()
-            )
-        })?;
-    }
+    fs::create_dir(&stable_tmp_db_path).context("failed to reserve an unused rebuild directory")?;
     // The compact temp table may still carry non-stable row-id layout from the
     // original write path. Rebuild once more into a clean temp database so the
     // swapped production table always comes back with stable row ids.
@@ -1503,32 +1457,39 @@ async fn resolve_index_targets(db: &Connection, table: Option<&str>) -> Result<V
     }
 }
 
+pub(super) async fn ensure_policy_indexes(target: &Table) -> Result<()> {
+    if let Some(policy) = table_policy(target.name()) {
+        let schema = target.schema().await?;
+        for &column in policy.scalar_indexes {
+            if schema.field_with_name(column).is_ok() {
+                ensure_scalar_index(target, column).await?;
+            }
+        }
+        for &column in policy.fts_indexes {
+            if schema.field_with_name(column).is_ok() {
+                ensure_fts_index(target, column).await?;
+            }
+        }
+        for &column in policy.vector_indexes {
+            if schema.field_with_name(column).is_ok() {
+                ensure_vector_index(target, column).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn ensure_indexes_for_table(db: &Connection, table_name: &str) -> Result<()> {
-    let Some(policy) = table_policy(table_name) else {
+    if table_policy(table_name).is_none() {
         tracing::info!("No managed index policy for `{table_name}`, skipping.");
         return Ok(());
-    };
+    }
 
     let mut table = open_table(db, table_name).await?;
     if drop_duplicate_indexes(&table).await? > 0 {
         table = open_table(db, table_name).await?;
     }
-    for column in policy.scalar_indexes {
-        if let Err(err) = ensure_scalar_index(&table, column).await {
-            tracing::warn!("Failed to create scalar index on `{}` ({column}): {err}", table.name());
-        }
-    }
-    for column in policy.fts_indexes {
-        if let Err(err) = ensure_fts_index(&table, column).await {
-            tracing::warn!("Failed to create FTS index on `{}` ({column}): {err}", table.name());
-        }
-    }
-    for column in policy.vector_indexes {
-        if let Err(err) = ensure_vector_index(&table, column).await {
-            tracing::warn!("Failed to create vector index on `{}` ({column}): {err}", table.name());
-        }
-    }
-    Ok(())
+    ensure_policy_indexes(&table).await
 }
 
 async fn drop_duplicate_indexes(table: &Table) -> Result<usize> {
@@ -1557,7 +1518,7 @@ fn table_backup_path(db_path: &Path, table_name: &str) -> Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("system clock is before UNIX_EPOCH")?
-        .as_secs();
+        .as_nanos();
     let backup_root = db_path.parent().unwrap_or(db_path).join("lancedb-backups");
     Ok(backup_root.join(format!("{table_name}-legacy-{stamp}.lance")))
 }
@@ -1595,6 +1556,13 @@ async fn audit_one_table(table: &Table) -> Result<TableStorageAudit> {
     Ok(TableStorageAudit {
         table: table.name().to_string(),
         stable_row_ids: dataset.manifest().uses_stable_row_ids(),
+        v2_manifest_paths: storage::has_v2_manifest_paths(&dataset),
+        format: dataset
+            .manifest()
+            .data_storage_format
+            .version
+            .to_manifest_string(),
+        managed_blobs: storage::has_managed_blobs(table.schema().await?.as_ref()),
         row_count,
         version,
         fragments,
@@ -1606,7 +1574,7 @@ fn temp_rebuild_db_path(db_path: &Path, table_name: &str) -> Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("system clock is before UNIX_EPOCH")?
-        .as_secs();
+        .as_nanos();
     let name = db_path
         .file_name()
         .and_then(|value| value.to_str())
@@ -1641,175 +1609,6 @@ fn collect_legacy_blob_paths(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-async fn rebuild_table_into_temp_db(
-    table: &Table,
-    schema: &Arc<Schema>,
-    tmp_db_path: &Path,
-    table_name: &str,
-    batch_size: usize,
-) -> Result<()> {
-    let ds_wrapper = table
-        .dataset()
-        .ok_or_else(|| anyhow!("table `{}` has no native dataset", table.name()))?;
-    let dataset = ds_wrapper
-        .get()
-        .await
-        .with_context(|| format!("failed to load dataset for `{}`", table.name()))?;
-    let total = table.count_rows(None).await? as usize;
-    let tmp_db = connect_db(tmp_db_path).await?;
-    let mut tmp_table: Option<Table> = None;
-    let effective_batch_size = batch_size.max(1);
-
-    if total == 0 {
-        let empty = RecordBatch::new_empty(schema.clone());
-        let reader = RecordBatchIterator::new(vec![Ok(empty)].into_iter(), schema.clone());
-        let mut builder =
-            tmp_db.create_table(table_name, Box::new(reader) as Box<dyn RecordBatchReader + Send>);
-        for &(key, value) in storage_options_for_table(table_name, schema.as_ref()) {
-            builder = builder.storage_option(key, value);
-        }
-        builder
-            .execute()
-            .await
-            .with_context(|| format!("failed to create empty rebuilt `{table_name}`"))?;
-        return Ok(());
-    }
-
-    let has_blob_fields = schema
-        .fields()
-        .iter()
-        .any(|field| is_blob_v2_field(field.as_ref()));
-    let projected_columns = schema
-        .fields()
-        .iter()
-        .filter(|field| !has_blob_fields || !is_blob_v2_field(field.as_ref()))
-        .map(|field| field.name().as_str())
-        .collect::<Vec<_>>();
-    let mut scanner = dataset.scan();
-    scanner.project(&projected_columns)?;
-    scanner.batch_size(effective_batch_size);
-    if has_blob_fields {
-        scanner.with_row_address();
-    }
-    let mut source_stream = scanner.try_into_stream().await?;
-    let mut written_rows_total = 0usize;
-    while let Some(source_batch) = source_stream.try_next().await.with_context(|| {
-        format!("failed to read `{table_name}` batch after {written_rows_total} logical rows")
-    })? {
-        let source_batch = if has_blob_fields {
-            materialize_rebuild_blob_batch(
-                dataset.as_ref(),
-                schema,
-                source_batch,
-                written_rows_total,
-            )
-            .await?
-        } else {
-            source_batch
-        };
-        let aligned_batch = align_batch_to_schema(schema.clone(), source_batch)?;
-        let written_rows = aligned_batch.num_rows();
-        let reader = RecordBatchIterator::new(vec![Ok(aligned_batch)].into_iter(), schema.clone());
-
-        match &tmp_table {
-            Some(existing) => {
-                existing
-                    .add(Box::new(reader) as Box<dyn RecordBatchReader + Send>)
-                    .execute()
-                    .await
-                    .with_context(|| {
-                        format!(
-                            "failed to append rebuilt `{table_name}` batch after \
-                             {written_rows_total} logical rows"
-                        )
-                    })?;
-            },
-            None => {
-                let mut builder = tmp_db.create_table(
-                    table_name,
-                    Box::new(reader) as Box<dyn RecordBatchReader + Send>,
-                );
-                for &(key, value) in storage_options_for_table(table_name, schema.as_ref()) {
-                    builder = builder.storage_option(key, value);
-                }
-                let created = builder.execute().await.with_context(|| {
-                    format!("failed to create rebuilt temp table for `{table_name}`")
-                })?;
-                tmp_table = Some(created);
-            },
-        }
-
-        if written_rows == 0 {
-            break;
-        }
-        written_rows_total += written_rows;
-    }
-
-    Ok(())
-}
-
-async fn materialize_rebuild_blob_batch(
-    dataset: &Dataset,
-    schema: &Arc<Schema>,
-    regular_batch: RecordBatch,
-    logical_offset: usize,
-) -> Result<RecordBatch> {
-    // Use the same row-address blob read path as the production image API.
-    // BlobHandling::AllBinary can fail before materialization on current blob
-    // v2 tables, while take_blobs_by_addresses reads the sidecars directly.
-    let row_addresses = regular_batch
-        .column_by_name("_rowaddr")
-        .and_then(|column| column.as_any().downcast_ref::<UInt64Array>())
-        .ok_or_else(|| anyhow!("rebuild scan did not return `_rowaddr`"))?;
-    if row_addresses.null_count() > 0 {
-        bail!("rebuild scan returned null `_rowaddr` after {logical_offset} logical rows");
-    }
-    let row_addresses = row_addresses.values().to_vec();
-
-    let mut fields = Vec::with_capacity(schema.fields().len());
-    let mut arrays = Vec::with_capacity(schema.fields().len());
-    for field in schema.fields() {
-        if is_blob_v2_field(field.as_ref()) {
-            let blobs = Arc::new(dataset.clone())
-                .take_blobs_by_addresses(&row_addresses, field.name())
-                .await
-                .with_context(|| format!("failed to read blob column `{}`", field.name()))?;
-            if blobs.len() != regular_batch.num_rows() {
-                bail!(
-                    "blob row count mismatch for `{}` after {logical_offset} logical rows: \
-                     regular={} blob={}",
-                    field.name(),
-                    regular_batch.num_rows(),
-                    blobs.len()
-                );
-            }
-            let blob_bytes = try_join_all(blobs.iter().map(|blob| blob.read()))
-                .await
-                .with_context(|| format!("failed to materialize blob column `{}`", field.name()))?;
-            fields.push(Arc::new(Field::new(
-                field.name(),
-                DataType::LargeBinary,
-                field.is_nullable(),
-            )));
-            arrays.push(Arc::new(LargeBinaryArray::from_iter_values(
-                blob_bytes.iter().map(|bytes| bytes.as_ref()),
-            )) as ArrayRef);
-            continue;
-        }
-
-        let regular_schema = regular_batch.schema();
-        let (index, source_field) = regular_schema
-            .column_with_name(field.name())
-            .ok_or_else(|| anyhow!("missing rebuild projection column `{}`", field.name()))?;
-        fields.push(source_field.clone().into());
-        arrays.push(regular_batch.column(index).clone());
-    }
-
-    let combined_schema = Arc::new(Schema::new(fields));
-    RecordBatch::try_new(combined_schema, arrays)
-        .context("failed to combine regular columns and blob bytes")
 }
 
 fn align_batch_to_schema(schema: Arc<Schema>, batch: RecordBatch) -> Result<RecordBatch> {
@@ -1847,13 +1646,20 @@ async fn validate_table_layout(table: &Table, target_schema: &Schema, label: &st
     if !schema_is_compatible_with_target(actual_schema.as_ref(), target_schema) {
         bail!("{label} `{}` schema is not compatible with requested target layout", table.name());
     }
-    if schema_requires_blob_v2_storage(target_schema) && !table_uses_blob_v2_storage(table).await? {
-        bail!("{label} `{}` does not use blob v2 data storage version 2.2", table.name());
+    if !table_uses_current_format(table).await? {
+        bail!(
+            "{label} `{}` must use stable data format {} and v2 manifest paths",
+            table.name(),
+            storage::file_version()
+        );
     }
     Ok(())
 }
 
 fn schema_is_compatible_with_target(actual: &Schema, target: &Schema) -> bool {
+    if storage::has_managed_blobs(target) && !storage::has_managed_blobs(actual) {
+        return false;
+    }
     target.fields().iter().all(|target_field| {
         let Ok(actual_field) = actual.field_with_name(target_field.name()) else {
             return false;
@@ -1869,7 +1675,7 @@ fn schema_is_compatible_with_target(actual: &Schema, target: &Schema) -> bool {
             return false;
         }
         if is_blob_v2_field(target_field) {
-            return !matches!(actual_field.data_type(), DataType::Binary | DataType::LargeBinary);
+            return lancedb::is_blob(actual_field);
         }
         datatype_layout_matches(actual_field.data_type(), target_field.data_type())
     })
@@ -1877,6 +1683,10 @@ fn schema_is_compatible_with_target(actual: &Schema, target: &Schema) -> bool {
 
 fn managed_table_target_schema(table_name: &str) -> Option<Arc<Schema>> {
     match table_name {
+        "articles" => Some(article_schema()),
+        LLM_GATEWAY_USAGE_EVENTS_TABLE => {
+            Some(static_flow_store::llm_gateway_store::llm_gateway_usage_events_schema())
+        },
         "api_behavior_events" => Some(api_behavior_schema()),
         "article_request_ai_run_chunks" => Some(request_ai_chunks_schema()),
         "comment_ai_run_chunks" => Some(comment_ai_chunks_schema()),
@@ -1955,60 +1765,34 @@ fn datatype_layout_matches(actual: &DataType, target: &DataType) -> bool {
     }
 }
 
-async fn table_uses_blob_v2_storage(table: &Table) -> Result<bool> {
+async fn table_uses_current_format(table: &Table) -> Result<bool> {
     let dataset = table
         .dataset()
         .ok_or_else(|| anyhow!("table `{}` has no native dataset", table.name()))?
         .get()
         .await
         .with_context(|| format!("failed to load dataset for `{}`", table.name()))?;
-    Ok(dataset.manifest().data_storage_format.version == "2.2")
+    Ok(storage::has_v2_manifest_paths(&dataset)
+        && dataset
+            .manifest()
+            .data_storage_format
+            .version
+            .to_manifest_string()
+            == storage::file_version())
 }
 
 fn binary_like_array_to_blob_array(array: &dyn Array, column: &str) -> Result<ArrayRef> {
-    let mut builder = BlobArrayBuilder::new(array.len());
-    if let Some(binary) = array.as_any().downcast_ref::<BinaryArray>() {
-        for row in 0..binary.len() {
-            if binary.is_null(row) {
-                builder.push_null()?;
-            } else {
-                builder.push_bytes(binary.value(row))?;
-            }
-        }
-        return builder
-            .finish()
-            .context("failed to finish blob v2 array conversion");
-    }
     if let Some(binary) = array.as_any().downcast_ref::<LargeBinaryArray>() {
-        for row in 0..binary.len() {
-            if binary.is_null(row) {
-                builder.push_null()?;
-            } else {
-                builder.push_bytes(binary.value(row))?;
-            }
-        }
-        return builder
-            .finish()
-            .context("failed to finish blob v2 array conversion");
+        return storage::blob_array(binary.clone());
+    }
+    if let Some(binary) = array.as_any().downcast_ref::<BinaryArray>() {
+        return storage::blob_array(LargeBinaryArray::from_iter(binary.iter()));
     }
     bail!("failed to convert column `{column}` from `{}` to blob v2 input", array.data_type());
 }
 
-fn is_blob_v2_field(field: &arrow_schema::Field) -> bool {
-    field
-        .metadata()
-        .get("ARROW:extension:name")
-        .map(|value| value == "lance.blob.v2")
-        .unwrap_or(false)
-}
-
-fn storage_options_for_table(
-    table_name: &str,
-    _schema: &Schema,
-) -> &'static [(&'static str, &'static str)] {
-    table_policy(table_name)
-        .map(|policy| policy.storage_options)
-        .unwrap_or(DEFAULT_STORAGE_OPTIONS)
+fn is_blob_v2_field(field: &Field) -> bool {
+    lancedb::is_blob(field)
 }
 
 fn table_policy(table_name: &str) -> Option<TablePolicy> {
@@ -2017,19 +1801,16 @@ fn table_policy(table_name: &str) -> Option<TablePolicy> {
             scalar_indexes: &["id", "category"],
             vector_indexes: &["vector_en", "vector_zh"],
             fts_indexes: &["content"],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "images" => Some(TablePolicy {
             scalar_indexes: &["id", "filename"],
             vector_indexes: &["vector"],
             fts_indexes: &[],
-            storage_options: BLOB_V2_STORAGE_OPTIONS,
         }),
         "taxonomies" => Some(TablePolicy {
             scalar_indexes: &["id", "kind", "key"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "article_views" => Some(TablePolicy {
             // This is a small hot-write table backed by frequent merge-upserts.
@@ -2037,121 +1818,101 @@ fn table_policy(table_name: &str) -> Option<TablePolicy> {
             scalar_indexes: &[],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "api_behavior_events" => Some(TablePolicy {
             scalar_indexes: &["event_id", "occurred_at", "method", "status_code", "device_type"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "llm_gateway_usage_events" => Some(TablePolicy {
             scalar_indexes: &["id", "key_id", "provider_type", "created_at"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "article_requests" => Some(TablePolicy {
             scalar_indexes: &["request_id", "status", "parent_request_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "article_request_ai_runs" => Some(TablePolicy {
             scalar_indexes: &["run_id", "request_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "article_request_ai_run_chunks" => Some(TablePolicy {
             scalar_indexes: &["chunk_id", "run_id", "request_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "interactive_pages" => Some(TablePolicy {
             scalar_indexes: &["id", "article_id", "source_url"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "interactive_page_locales" => Some(TablePolicy {
             scalar_indexes: &["id", "page_id", "locale"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "interactive_assets" => Some(TablePolicy {
             scalar_indexes: &["id", "page_id", "logical_path"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: BLOB_V2_STORAGE_OPTIONS,
         }),
         "comment_tasks" => Some(TablePolicy {
             scalar_indexes: &["task_id", "article_id", "status"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "comment_published" => Some(TablePolicy {
             scalar_indexes: &["comment_id", "task_id", "article_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "comment_audit_logs" => Some(TablePolicy {
             scalar_indexes: &["log_id", "task_id", "action"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "comment_ai_runs" => Some(TablePolicy {
             scalar_indexes: &["run_id", "task_id", "status"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "comment_ai_run_chunks" => Some(TablePolicy {
             scalar_indexes: &["chunk_id", "run_id", "task_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "songs" => Some(TablePolicy {
             scalar_indexes: &["id", "artist", "album"],
             vector_indexes: &["vector_en", "vector_zh"],
             fts_indexes: &["searchable_text"],
-            storage_options: BLOB_V2_STORAGE_OPTIONS,
         }),
         "music_plays" => Some(TablePolicy {
             scalar_indexes: &["id", "song_id", "day_bucket"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "music_comments" => Some(TablePolicy {
             scalar_indexes: &["id", "song_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "music_wishes" => Some(TablePolicy {
             scalar_indexes: &["wish_id", "status"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "music_wish_ai_runs" => Some(TablePolicy {
             scalar_indexes: &["run_id", "wish_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         "music_wish_ai_run_chunks" => Some(TablePolicy {
             scalar_indexes: &["chunk_id", "run_id", "wish_id"],
             vector_indexes: &[],
             fts_indexes: &[],
-            storage_options: DEFAULT_STORAGE_OPTIONS,
         }),
         _ => None,
     }
@@ -2183,15 +1944,6 @@ fn all_policy_table_names() -> Vec<&'static str> {
         "taxonomies",
     ]
 }
-
-const DEFAULT_STORAGE_OPTIONS: &[(&str, &str)] =
-    &[("new_table_enable_stable_row_ids", "true"), ("new_table_enable_v2_manifest_paths", "true")];
-
-const BLOB_V2_STORAGE_OPTIONS: &[(&str, &str)] = &[
-    ("new_table_data_storage_version", "2.2"),
-    ("new_table_enable_stable_row_ids", "true"),
-    ("new_table_enable_v2_manifest_paths", "true"),
-];
 
 fn resolve_cleanup_targets(table: Option<&str>) -> Result<Vec<&'static str>> {
     match table {
@@ -2243,26 +1995,20 @@ fn format_datatype(data_type: &DataType) -> String {
 }
 
 async fn ensure_managed_table(db: &Connection, table: &str, replace: bool) -> Result<()> {
-    match table {
-        "articles" => {
-            if replace {
-                let _ = db.drop_table("articles", &[]).await;
-            }
-            ensure_table(db, "articles", article_schema()).await?;
-        },
-        "images" => {
-            if replace {
-                let _ = db.drop_table("images", &[]).await;
-            }
-            ensure_table(db, "images", image_schema()).await?;
-        },
-        "taxonomies" => {
-            if replace {
-                let _ = db.drop_table("taxonomies", &[]).await;
-            }
-            ensure_table(db, "taxonomies", taxonomy_schema()).await?;
-        },
+    let schema = match table {
+        "articles" => article_schema(),
+        "images" => image_schema(),
+        "taxonomies" => taxonomy_schema(),
         _ => bail!("unsupported table `{table}`, expected `articles`, `images`, or `taxonomies`"),
+    };
+    if replace {
+        db.create_empty_table(table, schema)
+            .mode(lancedb::database::CreateTableMode::Overwrite)
+            .write_options(storage::write_options())
+            .execute()
+            .await?;
+    } else {
+        ensure_table(db, table, schema).await?;
     }
     Ok(())
 }
@@ -2270,7 +2016,9 @@ async fn ensure_managed_table(db: &Connection, table: &str, replace: bool) -> Re
 async fn open_table(db: &Connection, table: &str) -> Result<Table> {
     match db.open_table(table).execute().await {
         Ok(table) => Ok(table),
-        Err(_) => {
+        Err(lancedb::Error::TableNotFound {
+            ..
+        }) => {
             let available = db
                 .table_names()
                 .limit(200)
@@ -2289,6 +2037,7 @@ async fn open_table(db: &Connection, table: &str) -> Result<Table> {
             }
             bail!(message)
         },
+        Err(err) => Err(err).with_context(|| format!("failed to open table {table}")),
     }
 }
 
@@ -2509,51 +2258,6 @@ fn nullable_string(array: &StringArray, row: usize) -> Option<String> {
     }
 }
 
-fn binary_like_value<'a>(batch: &'a RecordBatch, column: &str, row: usize) -> Result<&'a [u8]> {
-    let index = batch
-        .schema()
-        .index_of(column)
-        .with_context(|| format!("missing column `{column}`"))?;
-    let array = batch.column(index);
-    if let Some(binary) = array.as_any().downcast_ref::<BinaryArray>() {
-        return Ok(binary.value(row));
-    }
-    if let Some(binary) = array.as_any().downcast_ref::<LargeBinaryArray>() {
-        return Ok(binary.value(row));
-    }
-    Err(anyhow!("column `{column}` is not BinaryArray/LargeBinaryArray"))
-}
-
-fn binary_like_value_opt(batch: &RecordBatch, column: &str, row: usize) -> Result<Option<Vec<u8>>> {
-    let index = batch
-        .schema()
-        .index_of(column)
-        .with_context(|| format!("missing column `{column}`"))?;
-    let array = batch.column(index);
-    if let Some(binary) = array.as_any().downcast_ref::<BinaryArray>() {
-        return Ok((!binary.is_null(row)).then(|| binary.value(row).to_vec()));
-    }
-    if let Some(binary) = array.as_any().downcast_ref::<LargeBinaryArray>() {
-        return Ok((!binary.is_null(row)).then(|| binary.value(row).to_vec()));
-    }
-    Err(anyhow!("column `{column}` is not BinaryArray/LargeBinaryArray"))
-}
-
-fn downcast_timestamp_ms<'a>(
-    batch: &'a RecordBatch,
-    column: &str,
-) -> Result<&'a TimestampMillisecondArray> {
-    let index = batch
-        .schema()
-        .index_of(column)
-        .with_context(|| format!("missing column `{column}`"))?;
-    batch
-        .column(index)
-        .as_any()
-        .downcast_ref::<TimestampMillisecondArray>()
-        .ok_or_else(|| anyhow!("column `{column}` is not TimestampMillisecondArray"))
-}
-
 // ---------------------------------------------------------------------------
 // Blob V2 Compaction E2E Test
 // ---------------------------------------------------------------------------
@@ -2563,15 +2267,13 @@ pub async fn test_blob_compact(db_path: &Path, count: usize, blob_size: usize) -
 
     use static_flow_store::music_store::{MusicDataStore, SongRecord};
 
-    if count == 0 {
-        bail!("count must be at least 1");
+    if count == 0 || blob_size == 0 {
+        bail!("count and blob size must be at least 1");
     }
 
-    let test_dir = db_path.join("_test_blob_compact");
-    if test_dir.exists() {
-        std::fs::remove_dir_all(&test_dir)?;
-    }
-    std::fs::create_dir_all(&test_dir)?;
+    std::fs::create_dir_all(db_path)?;
+    let test_dir = db_path.join(format!("_test_blob_compact-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir(&test_dir)?;
     let db_uri = test_dir.to_string_lossy().to_string();
 
     tracing::info!(
@@ -2649,16 +2351,17 @@ pub async fn test_blob_compact(db_path: &Path, count: usize, blob_size: usize) -
             Ok(Some((data, fmt))) => {
                 let expected_byte = (i as u8).wrapping_add(42);
                 let size_ok = data.len() == blob_size;
-                let content_ok = data[0] == expected_byte && data[data.len() - 1] == expected_byte;
+                let content_ok = data.iter().all(|byte| *byte == expected_byte);
                 let fmt_ok = fmt == "mp3";
                 if size_ok && content_ok && fmt_ok {
                     pass += 1;
                 } else {
                     fail += 1;
                     tracing::error!(
-                        "FAIL {id}: size={}/{blob_size} first_byte={}/{expected_byte} format={fmt}",
+                        "FAIL {id}: size={}/{blob_size} first_byte={:?}/{expected_byte} \
+                         format={fmt}",
                         data.len(),
-                        data[0]
+                        data.first()
                     );
                 }
             },
@@ -2720,68 +2423,61 @@ pub async fn test_blob_compact(db_path: &Path, count: usize, blob_size: usize) -
 // ---------------------------------------------------------------------------
 
 pub async fn verify_audio(db_path: &Path, ids: Option<String>, limit: Option<usize>) -> Result<()> {
-    use static_flow_store::music_store::MusicDataStore;
+    use lancedb::query::QueryExecutionOptions;
 
-    let db_uri = db_path.to_string_lossy().to_string();
-    let store = MusicDataStore::connect(&db_uri).await?;
-
-    let target_ids: Vec<String> = match ids {
-        Some(ref csv) => csv.split(',').map(|s| s.trim().to_string()).collect(),
-        None => {
-            // Query all song IDs from the table
-            let db = connect_db(db_path).await?;
-            let table = open_table(&db, "songs").await?;
-            let mut query = table.query();
-            if let Some(lim) = limit {
-                query = query.limit(lim);
-            }
-            let stream = query
-                .select(Select::columns(&["id"]))
-                .execute()
-                .await
-                .map_err(|err| anyhow!("failed to query songs: {err}"))?;
-            let batches = stream.try_collect::<Vec<_>>().await?;
-            let mut all_ids = Vec::new();
-            for batch in &batches {
-                let id_col = downcast_string(batch, "id")?;
-                for row in 0..batch.num_rows() {
-                    all_ids.push(id_col.value(row).to_string());
-                }
-            }
-            all_ids
-        },
+    // Never bootstrap a database or mutate the schema during a read-only
+    // verification. Resolve every payload on the same snapshot as its ID.
+    let root = db_path.canonicalize().context("missing music database")?;
+    let db = connect_db(&root).await?;
+    let table = open_table(&db, "songs").await?.checkout_current().await?;
+    storage::require_managed_blob(&table, "audio_data").await?;
+    let mut query = table
+        .query()
+        .select(Select::columns(&["id", "format"]))
+        .with_row_id();
+    let expected = if let Some(csv) = ids.as_deref() {
+        let requested: BTreeSet<_> = csv.split(',').map(str::trim).collect();
+        if requested.contains("") {
+            bail!("empty song ID in --ids");
+        }
+        let values = requested
+            .iter()
+            .map(|id| sql_string_literal(id))
+            .collect::<Vec<_>>();
+        query = query.only_if(format!("id IN ({})", values.join(", ")));
+        requested.len()
+    } else {
+        let total = table.count_rows(None).await?;
+        if let Some(limit) = limit {
+            query = query.limit(limit);
+        }
+        limit.map_or(total, |limit| total.min(limit))
     };
-
-    if target_ids.is_empty() {
-        tracing::info!("No songs to verify.");
-        return Ok(());
-    }
-
-    tracing::info!("Verifying audio for {} song(s)...", target_ids.len());
-
-    let mut ok = 0usize;
-    let mut err_count = 0usize;
-    for id in &target_ids {
-        match store.get_song_audio(id).await {
-            Ok(Some((data, fmt))) => {
-                tracing::info!("  ✓ {id}: {} bytes, format={fmt}", data.len());
-                ok += 1;
-            },
-            Ok(None) => {
-                tracing::error!("  ✗ {id}: audio not found");
-                err_count += 1;
-            },
-            Err(err) => {
-                tracing::error!("  ✗ {id}: {err}");
-                err_count += 1;
-            },
+    let options = QueryExecutionOptions::default().with_optional_max_batch_length(Some(4));
+    let mut batches = query.execute_with_options(options).await?;
+    let mut seen = HashSet::new();
+    let mut total_bytes = 0u64;
+    while let Some(batch) = batches.try_next().await? {
+        let ids = downcast_string(&batch, "id")?;
+        let formats = downcast_string(&batch, "format")?;
+        let audio = storage::fetch_payloads(&table, "audio_data", &batch).await?;
+        for row in 0..batch.num_rows() {
+            if ids.is_null(row) || !seen.insert(ids.value(row).to_owned()) {
+                bail!("null or duplicate song ID");
+            }
+            let id = ids.value(row);
+            let len = audio.value_length(row);
+            if len == 0 || formats.is_null(row) || formats.value(row).is_empty() {
+                bail!("missing audio or format for song {id}");
+            }
+            tracing::debug!(id, len, format = formats.value(row), "verified song");
+            total_bytes += len as u64;
         }
     }
-
-    tracing::info!("{ok}/{} songs verified OK", target_ids.len());
-    if err_count > 0 {
-        bail!("{err_count} song(s) failed audio verification");
+    if seen.len() != expected {
+        bail!("expected {expected} song(s), found {}", seen.len());
     }
+    tracing::info!("{expected}/{expected} songs verified OK ({total_bytes} bytes)");
     Ok(())
 }
 
@@ -2794,6 +2490,43 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn verify_audio_is_read_only_and_requires_every_selected_id() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("music");
+        assert!(verify_audio(&root, None, None).await.is_err());
+        assert!(!root.exists());
+        let db = connect_db(&root).await?;
+        assert!(verify_audio(&root, None, None).await.is_err());
+        assert!(db.table_names().execute().await?.is_empty());
+        let schema = storage::managed_schema(Schema::new(vec![
+            Field::new("id", DataType::Utf8, false),
+            Field::new("format", DataType::Utf8, false),
+            lancedb::blob("audio_data", false),
+        ]));
+        let batch = RecordBatch::try_new(schema, vec![
+            Arc::new(StringArray::from(vec!["song'1", "two"])),
+            Arc::new(StringArray::from(vec!["flac", "mp3"])),
+            storage::blob_array(LargeBinaryArray::from_vec(vec![b"abc", b"defg"]))?,
+        ])?;
+        let table = db
+            .create_table("songs", batch)
+            .write_options(storage::write_options())
+            .execute()
+            .await?;
+        let version = table.version().await?;
+        verify_audio(&root, None, None).await?;
+        verify_audio(&root, None, Some(1)).await?;
+        verify_audio(&root, Some("song'1".into()), None).await?;
+        assert!(verify_audio(&root, Some("two,missing".into()), None)
+            .await
+            .is_err());
+        assert_eq!(db.table_names().execute().await?, ["songs"]);
+        table.checkout_latest().await?;
+        assert_eq!(table.version().await?, version);
+        Ok(())
+    }
 
     fn temp_db_path(prefix: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -2868,44 +2601,32 @@ mod tests {
             .await
             .expect("open rebuilt images table");
         assert_eq!(rebuilt_table.count_rows(None).await.expect("count images"), 1);
-        assert!(
-            table_uses_blob_v2_storage(&rebuilt_table)
-                .await
-                .expect("inspect rebuilt storage")
-        );
+        assert!(table_uses_current_format(&rebuilt_table)
+            .await
+            .expect("inspect rebuilt storage"));
 
-        let rebuilt_dataset = rebuilt_table
-            .dataset()
-            .expect("rebuilt native dataset")
-            .get()
+        let rows = rebuilt_table
+            .query()
+            .select(Select::columns(&["id"]))
+            .with_row_id()
+            .execute()
             .await
-            .expect("load rebuilt dataset");
-        let mut scanner = rebuilt_dataset.scan();
-        scanner.project(&["id"]).expect("project rebuilt image");
-        scanner.with_row_address();
-        let batches = scanner
-            .try_into_stream()
-            .await
-            .expect("create rebuilt stream")
+            .expect("query image row IDs")
             .try_collect::<Vec<_>>()
             .await
-            .expect("read rebuilt image");
-        let row_address = batches[0]
-            .column_by_name("_rowaddr")
-            .and_then(|column| column.as_any().downcast_ref::<UInt64Array>())
-            .expect("read rebuilt row address")
+            .expect("read image rows");
+        let row_id = rows[0]
+            .column_by_name("_rowid")
+            .expect("row ID present")
+            .as_any()
+            .downcast_ref::<arrow_array::UInt64Array>()
+            .expect("unsigned row ID")
             .value(0);
-        let blobs = Arc::new(rebuilt_dataset)
-            .take_blobs_by_addresses(&[row_address], "data")
+        let blobs = rebuilt_table
+            .fetch_blobs("data", &[row_id])
             .await
             .expect("read rebuilt blob");
-        let blob = blobs
-            .first()
-            .expect("rebuilt blob exists")
-            .read()
-            .await
-            .expect("materialize rebuilt blob");
-        assert_eq!(blob.as_ref(), &[1, 2, 3, 4]);
+        assert_eq!(blobs.value(0), &[1, 2, 3, 4]);
 
         let _ = fs::remove_dir_all(&source_dir);
         let _ = fs::remove_dir_all(&rebuilt_dir);
@@ -2921,12 +2642,9 @@ mod tests {
             StringArray::from_iter_values((0..200).map(|row| format!("row-{row}"))),
         )])
         .expect("build source rows");
-        let reader = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone());
-        let mut builder = source_db
-            .create_table("rebuild_rows", Box::new(reader) as Box<dyn RecordBatchReader + Send>);
-        for &(key, value) in DEFAULT_STORAGE_OPTIONS {
-            builder = builder.storage_option(key, value);
-        }
+        let builder = source_db
+            .create_table("rebuild_rows", batch)
+            .write_options(storage::write_options());
         let source_table = builder.execute().await.expect("create source table");
         source_table
             .delete("id = 'row-42'")
@@ -3163,6 +2881,7 @@ mod tests {
 
     #[tokio::test]
     async fn rebuild_table_stable_applies_canonical_api_behavior_schema_metadata() {
+        use arrow_array::TimestampMillisecondArray;
         let dir = temp_db_path("rebuild-api-behavior-schema");
         let db = connect_db(&dir).await.expect("connect db");
         let schema = Arc::new(Schema::new(vec![
@@ -3210,18 +2929,11 @@ mod tests {
             Arc::new(TimestampMillisecondArray::from(vec![1_710_000_000_002i64])) as ArrayRef,
         ])
         .expect("build legacy-style api behavior batch");
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
-        db.create_table(
-            "api_behavior_events",
-            Box::new(batches) as Box<dyn RecordBatchReader + Send>,
-        )
-        .storage_options(vec![
-            ("new_table_enable_stable_row_ids".to_string(), "true".to_string()),
-            ("new_table_enable_v2_manifest_paths".to_string(), "true".to_string()),
-        ])
-        .execute()
-        .await
-        .expect("create legacy-style api behavior table");
+        db.create_table("api_behavior_events", batch)
+            .write_options(storage::write_options())
+            .execute()
+            .await
+            .expect("create legacy-style api behavior table");
 
         rebuild_table_stable(&dir, "api_behavior_events", false, DEFAULT_REBUILD_BATCH_SIZE)
             .await

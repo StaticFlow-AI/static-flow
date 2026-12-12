@@ -18,20 +18,22 @@
 ### 1.1 编译二进制
 
 ```bash
-# 推荐：指定大容量挂载点作为编译缓存目录，并直接使用最新编译产物
-export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow
-cargo build --release -p sf-cli --jobs 8
-
-# 产物（写入存储格式敏感数据时优先使用最新 target/release/sf-cli，而非陈旧 ./bin/sf-cli 快照）
-$CARGO_TARGET_DIR/release/sf-cli --help
+# 从仓库根目录执行。macOS 与 WSL 分别使用各自的独立构建目录。
+ROOT_DIR="$PWD"
+source scripts/lib_staticflow_paths.sh
+mkdir -p "$CARGO_TARGET_DIR"
+df -h "$CARGO_TARGET_DIR"
+cargo build --locked --release -p sf-cli --jobs 4
+export PATH="$CARGO_TARGET_DIR/release:$PATH"
+sf-cli --help
 ```
 
-> 若希望同时同步导出到 `./bin/sf-cli`，可在设置 `CARGO_TARGET_DIR` 后执行 `make bin-cli`。
+写入前确认 CLI 与后端来自同一版本。升级存储后停用旧的二进制快照。
 
 ### 1.2 初始化数据库
 
 ```bash
-./bin/sf-cli init --db-path ./data/lancedb
+sf-cli init --db-path ./data/lancedb
 ```
 
 会自动创建并初始化内容导入直接依赖的基础表：
@@ -53,7 +55,7 @@ $CARGO_TARGET_DIR/release/sf-cli --help
 BUILD_PROFILE=release ./scripts/test_cli_e2e.sh
 
 # 指定已有 binary 与工作目录
-CLI_BIN=./bin/sf-cli WORKDIR=./tmp/cli-e2e ./scripts/test_cli_e2e.sh
+CLI_BIN=sf-cli WORKDIR=./tmp/cli-e2e ./scripts/test_cli_e2e.sh
 ```
 
 脚本会自动：
@@ -302,7 +304,7 @@ flowchart LR
 |---|---|---:|---|
 | `id` | `Utf8` | 是 | 图片主键（通常为内容 hash） |
 | `filename` | `Utf8` | 是 | 原始文件名 |
-| `data` | `Blob v2` | 是 | 原图二进制；物理上写入 `.blob` sidecar |
+| `data` | `Blob v2` | 是 | 原图二进制，物理布局由 Lance 管理 |
 | `thumbnail` | `Binary?` | 否 | 缩略图二进制 |
 | `vector` | `FixedSizeList<Float32>?` | 否 | 图像向量 |
 | `metadata` | `Utf8` | 是 | JSON 字符串（宽高、来源、字节数等） |
@@ -313,7 +315,7 @@ flowchart LR
 - 仅在 `write-images --generate-thumbnail` 或 `sync-notes --generate-thumbnail` 时生成缩略图；默认不生成。
 - 尺寸由 `--thumbnail-size` 控制（默认 `256`），使用等比缩放到 `size x size` 边界框内。
 - 缩略图统一编码为 **PNG 二进制**，存储在 `images.thumbnail`；原图存储在 blob v2 列 `images.data`。
-- 查询/调试时，若 scanner 使用 `AllBinary`，blob v2 列会被物化成 `Binary/LargeBinary` 供读取；表 schema 仍然显示为 blob 扩展类型。
+- 取原图时先在固定快照上筛选元数据和 `_rowid`，再用同一快照的 `fetch_blob_files` 或 `fetch_blobs` 按逻辑行 ID 读取。缩略图查询只选普通列。
 - 读取时（backend 与 `sf-cli api get-image` 一致）：`?thumb=true` 会优先返回 `thumbnail`，若 `thumbnail` 为空自动回退 `data` 原图。
 - 当前实现中，HTTP `Content-Type` 按 `filename` 后缀推断；因此当原图是 `jpg` 且 `thumb=true` 时，响应头可能是 `image/jpeg`，但响应字节实际是 PNG（实现细节，调试时请留意）。
 
@@ -441,14 +443,14 @@ CLI 有 3 组命令：
 ### 5.1 初始化和建表
 
 ```bash
-./bin/sf-cli init --db-path ./data/lancedb
-./bin/sf-cli db --db-path ./data/lancedb create-table taxonomies
+sf-cli init --db-path ./data/lancedb
+sf-cli db --db-path ./data/lancedb create-table taxonomies
 ```
 
 ### 5.2 写入单篇文章（推荐）
 
 ```bash
-./bin/sf-cli write-article \
+sf-cli write-article \
   --db-path ./data/lancedb \
   --file ./content/post-001.md \
   --date "2026-02-10" \
@@ -479,7 +481,7 @@ CLI 有 3 组命令：
 ### 5.3 批量写入图片
 
 ```bash
-./bin/sf-cli write-images \
+sf-cli write-images \
   --db-path ./data/lancedb \
   --dir ./content/images \
   --recursive \
@@ -491,7 +493,7 @@ CLI 有 3 组命令：
 ### 5.4 同步本地笔记目录
 
 ```bash
-./bin/sf-cli sync-notes \
+sf-cli sync-notes \
   --db-path ./data/lancedb \
   --dir ./content \
   --recursive \
@@ -509,9 +511,9 @@ CLI 有 3 组命令：
 ### 5.5 直接 JSON upsert（底层调试）
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb upsert-article --json '{"id":"post-raw-1","title":"Raw","content":"# Raw","summary":"raw","tags":["raw"],"category":"Tech","author":"ops","date":"2026-02-10","featured_image":null,"read_time":1,"vector_en":null,"vector_zh":null,"created_at":1739160000000,"updated_at":1739160000000}'
+sf-cli db --db-path ./data/lancedb upsert-article --json '{"id":"post-raw-1","title":"Raw","content":"# Raw","summary":"raw","tags":["raw"],"category":"Tech","author":"ops","date":"2026-02-10","featured_image":null,"read_time":1,"vector_en":null,"vector_zh":null,"created_at":1739160000000,"updated_at":1739160000000}'
 
-./bin/sf-cli db --db-path ./data/lancedb upsert-image --json '{"id":"img-raw-1","filename":"raw.png","data":[],"thumbnail":null,"vector":[],"metadata":"{}","created_at":1739160000000}'
+sf-cli db --db-path ./data/lancedb upsert-image --json '{"id":"img-raw-1","filename":"raw.png","data":[],"thumbnail":null,"vector":[],"metadata":"{}","created_at":1739160000000}'
 ```
 
 ---
@@ -521,32 +523,32 @@ CLI 有 3 组命令：
 ### 6.1 通用查询（表格/竖排）
 
 ```bash
-./bin/sf-cli query --db-path ./data/lancedb --table articles --limit 10
-./bin/sf-cli query --db-path ./data/lancedb --table articles --limit 1 --format vertical
+sf-cli query --db-path ./data/lancedb --table articles --limit 10
+sf-cli query --db-path ./data/lancedb --table articles --limit 1 --format vertical
 ```
 
 ### 6.2 数据库风格查询
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb list-tables
-./bin/sf-cli db --db-path ./data/lancedb describe-table articles
-./bin/sf-cli db --db-path ./data/lancedb count-rows articles --where "category='Tech'"
-./bin/sf-cli db --db-path ./data/lancedb query-rows taxonomies --where "kind='category'" --columns key,name,description --format vertical
+sf-cli db --db-path ./data/lancedb list-tables
+sf-cli db --db-path ./data/lancedb describe-table articles
+sf-cli db --db-path ./data/lancedb count-rows articles --where "category='Tech'"
+sf-cli db --db-path ./data/lancedb query-rows taxonomies --where "kind='category'" --columns key,name,description --format vertical
 ```
 
 ### 6.3 与 backend 同款 API 调试
 
 ```bash
-./bin/sf-cli api --db-path ./data/lancedb list-articles --category Tech
-./bin/sf-cli api --db-path ./data/lancedb get-article post-001
-./bin/sf-cli api --db-path ./data/lancedb search --q "rust"
-./bin/sf-cli api --db-path ./data/lancedb semantic-search --q "向量 检索"
-./bin/sf-cli api --db-path ./data/lancedb related-articles post-001
-./bin/sf-cli api --db-path ./data/lancedb list-tags
-./bin/sf-cli api --db-path ./data/lancedb list-categories
-./bin/sf-cli api --db-path ./data/lancedb list-images
-./bin/sf-cli api --db-path ./data/lancedb search-images --id <image_id>
-./bin/sf-cli api --db-path ./data/lancedb get-image <image_id_or_filename> --thumb --out ./tmp-thumb.bin
+sf-cli api --db-path ./data/lancedb list-articles --category Tech
+sf-cli api --db-path ./data/lancedb get-article post-001
+sf-cli api --db-path ./data/lancedb search --q "rust"
+sf-cli api --db-path ./data/lancedb semantic-search --q "向量 检索"
+sf-cli api --db-path ./data/lancedb related-articles post-001
+sf-cli api --db-path ./data/lancedb list-tags
+sf-cli api --db-path ./data/lancedb list-categories
+sf-cli api --db-path ./data/lancedb list-images
+sf-cli api --db-path ./data/lancedb search-images --id <image_id>
+sf-cli api --db-path ./data/lancedb get-image <image_id_or_filename> --thumb --out ./tmp-thumb.bin
 ```
 
 ---
@@ -556,16 +558,18 @@ CLI 有 3 组命令：
 ### 7.1 按条件更新
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb update-rows articles \
+sf-cli db --db-path ./data/lancedb update-rows articles \
   --set "category='Architecture'" \
   --where "id='post-001'"
 
-./bin/sf-cli db --db-path ./data/lancedb update-rows taxonomies \
+sf-cli db --db-path ./data/lancedb update-rows taxonomies \
   --set "description='架构与工程实践'" \
   --where "kind='category' AND key='tech'"
 ```
 
-> 默认禁止无条件全表更新；若必须全表，显式加 `--all`。
+> 默认禁止无条件全表更新。若必须全表更新，显式加 `--all`。
+
+通用 `update-rows` 可能重写整行，包括大对象。`write-music` 遇到已有歌曲 ID 时只更新元数据，保留原音频。`embed-songs` 和 `db reembed-image-vectors` 也只更新向量列，避免重写音频和原图。
 
 ### 7.2 通过 upsert 实现“有则更、无则插”
 
@@ -582,14 +586,14 @@ CLI 有 3 组命令：
 回填命令（先 dry-run）：
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb backfill-article-vectors --dry-run
+sf-cli db --db-path ./data/lancedb backfill-article-vectors --dry-run
 ```
 
 正式执行（可选限流）：
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb backfill-article-vectors
-./bin/sf-cli db --db-path ./data/lancedb backfill-article-vectors --limit 200
+sf-cli db --db-path ./data/lancedb backfill-article-vectors
+sf-cli db --db-path ./data/lancedb backfill-article-vectors --limit 200
 ```
 
 补充说明：
@@ -604,8 +608,8 @@ CLI 有 3 组命令：
 ### 8.1 删行
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb delete-rows articles --where "id='draft-001'"
-./bin/sf-cli db --db-path ./data/lancedb delete-rows taxonomies --where "kind='tag' AND key='draft'"
+sf-cli db --db-path ./data/lancedb delete-rows articles --where "id='draft-001'"
+sf-cli db --db-path ./data/lancedb delete-rows taxonomies --where "kind='tag' AND key='draft'"
 ```
 
 > 默认禁止无条件全表删除；若必须全表，显式加 `--all`。
@@ -613,10 +617,10 @@ CLI 有 3 组命令：
 ### 8.2 删索引 / 删表
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb list-indexes articles --with-stats
-./bin/sf-cli db --db-path ./data/lancedb drop-index articles content_idx
+sf-cli db --db-path ./data/lancedb list-indexes articles --with-stats
+sf-cli db --db-path ./data/lancedb drop-index articles content_idx
 
-./bin/sf-cli db --db-path ./data/lancedb drop-table taxonomies --yes
+sf-cli db --db-path ./data/lancedb drop-table taxonomies --yes
 ```
 
 ---
@@ -626,15 +630,16 @@ CLI 有 3 组命令：
 ### 9.1 索引策略
 
 ```bash
-./bin/sf-cli ensure-indexes --db-path ./data/lancedb
-# 或
-./bin/sf-cli db --db-path ./data/lancedb ensure-indexes
+sf-cli ensure-indexes --db-path ./data/lancedb
+sf-cli db --db-path ./data/lancedb ensure-indexes
 ```
+
+顶层 `ensure-indexes` 处理文章和图片，也会检查同级音乐库中的歌曲表。可选音乐库缺失时跳过，已存在的表打不开或索引创建失败时命令报错。`db ensure-indexes` 只处理指定数据库里的受管表，可用 `--table` 限定某张表。`init` 和整库重写复用同一套索引策略。
 
 当前策略：
 - `articles.content`：FTS
-- `articles.vector_en`、`articles.vector_zh`：向量索引（满足训练行数门槛后创建）
-- `images.vector`：向量索引
+- `articles.vector_en`、`articles.vector_zh`、`images.vector`、`songs.vector_en`、`songs.vector_zh` 有非空向量时默认新建 `IVF_FLAT` 索引。小型库在单分区内直接计算原始向量距离，避免 PQ 量化误差。分区数交给 Lance 按数据量确定。重写带有已有索引的表时保留原索引类型与向量距离度量。
+- `songs.searchable_text`：FTS
 - `taxonomies`：当前不建向量索引
 
 关键说明：
@@ -644,20 +649,20 @@ CLI 有 3 组命令：
 - 若你显式使用了 `--no-auto-optimize`，请手动执行：
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb optimize articles
-./bin/sf-cli db --db-path ./data/lancedb optimize images
+sf-cli db --db-path ./data/lancedb optimize articles
+sf-cli db --db-path ./data/lancedb optimize images
 ```
 
 若你希望立即回收未引用/孤儿文件（不等保留窗口），可以直接一键：
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb cleanup-orphans --table images
+sf-cli db --db-path ./data/lancedb cleanup-orphans --table images
 ```
 
 或对全部清理目标表统一执行（含 `article_views`，若该表不存在会自动跳过）：
 
 ```bash
-./bin/sf-cli db --db-path ./data/lancedb cleanup-orphans
+sf-cli db --db-path ./data/lancedb cleanup-orphans
 ```
 
 ### 9.2 搜索路径
@@ -729,161 +734,73 @@ CLI 会返回：
 
 ---
 
-## 13. 表重建（Rebuild）参考流程
+## 13. 表重建与整库迁移
 
-### 13.1 什么时候需要重建
+### 13.1 选择操作
 
-- **Schema 变更**：如 `Binary` 迁移到 blob v2、向量维度变更等无法通过 `NewColumnTransform` 原地完成的改动
-- **Fragment 膨胀**：大量增量写入导致 `.lance` 目录内碎片过多，`optimize` 已无法有效收敛
-- **编码修正**：历史数据使用了不合适的 Arrow 类型（如小二进制列存储大文件），需要统一编码
+日常整理碎片使用 `db optimize <表名> --all`。升级文件格式、Blob 存储策略或稳定行 ID 时，先用 `db rewrite-storage` 把每个数据库写入独立目录。同一套新版后端、CLI 和维护程序都验证通过后再切换。旧版客户端无法安全维护托管的 Blob 文件。
 
-> 常规的”增列 + 补空”需求不需要重建——使用 `NewColumnTransform::AllNulls` 即可。
+新表使用 Lance 当前稳定文件格式、v2 清单路径和稳定行 ID。`images.data`、`interactive_assets.bytes` 和 `songs.audio_data` 使用托管 Blob v2，`images.thumbnail` 保留普通 `Binary`。Lance 按大小决定内联、打包或独立存储。压实时可复用托管对象。重建会重新分配内部行 ID，跨库引用必须使用业务主键。
 
-### 13.2 当前常用命令
+**旧版 StaticFlow fork 的特殊清单**
 
-`sf-cli` 当前已经提供两类正式命令：
+若出现 `DataFragment.overlays` 解码错误，先检查写入版本。早期 fork（Lance `201c6687`）使用 Protobuf 字段 11 保存 `blob_source_keys`，新版把该编号分配给 `overlays`。两者不能混读。保留源库和不可变快照，用原始版本读取受影响的表。在独立目录原样导出全部普通列，把载荷读为 `LargeBinary`，不要复制描述符。通过同一快照的物理地址导出，再按逻辑行 ID 独立回读，逐条检查业务键、空值、长度和所有内容。记录旧索引清单。将已验证的中间表与其他快照表组合为迁移输入，执行下节的重写并复核索引。不能通过删除清单字段或改文件名来转换这类数据。
 
-1. 通用 stable-row-id 重建：
+### 13.2 生成独立数据库
 
-```bash
-sf-cli db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
-  rebuild-table-stable images
-```
-
-2. 专项 schema/storage 迁移：
+先检查空闲空间，预留整套新库及索引构建所需的临时空间。遵守仓库的单构建限制。示例使用同一文件系统下的独立目录。
 
 ```bash
-sf-cli db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
-  migrate-images-blob-v2
+set -eu
+umask 077
+if [ "$(uname -s)" = Darwin ]; then
+  root="$HOME/static-flow-data"
+else
+  root=/mnt/wsl/data4tb/static-flow-data
+fi
+export CARGO_TARGET_DIR="$root/cargo-target/static_flow"
+df -h "$root"
+cargo build --locked --release -p sf-cli --jobs 4
+cli="$CARGO_TARGET_DIR/release/sf-cli"
+mkdir -p "$root/generations"
+next=$(mktemp -d "$root/generations/lance.XXXXXX")
+for db in lancedb lancedb-comments lancedb-music; do
+  "$cli" db --db-path "$root/$db" audit-storage
+  "$cli" db --db-path "$root/$db" rewrite-storage --destination "$next/$db"
+  "$cli" db --db-path "$root/$db" rewrite-storage --destination "$next/$db" --verify-only
+  "$cli" db --db-path "$next/$db" audit-storage
+done
+"$cli" db --db-path "$next/lancedb-music" verify-audio
 ```
 
-说明：
-- `migrate-images-blob-v2` 会把 `images.data` 从旧 `Binary` 重写为 blob v2
-- `images.thumbnail` 保持普通 `Binary`
-- 当前生产 `songs` 已经是 blob v2，不再需要文档里旧的“Binary -> LargeBinary”描述
+`rewrite-storage` 保留最新快照的全部有效行、额外业务列和表元数据。它重建索引，核对索引名称、类型、向量距离度量和未索引行数，逐列比对源表和目标表。源库通过同一快照的 Blob 描述符读取原始内容，目标库通过逻辑 `_rowid` 回读。校验包括空值、零字节值、向量、缩略图、完整音频和业务主键。检查失败时禁止切换。源表带有标签、分支或不支持的索引时，先处理这些依赖。
 
-### 13.3 历史命令：`rebuild-songs-table`
+`verify-audio` 只读检查 `songs` 的一个固定快照，每批最多回读 4 首歌曲。指定 `--ids 'id1,id2'` 可检查特定歌曲，任一 ID 缺失都会报错。命令不会初始化音乐库。要确认音频与源库逐字节相同，还需执行上面的 `rewrite-storage --verify-only`。
 
-该命令是早期 Music DB 迁移阶段保留的专项重建命令。当前应理解为：
-- 用于对 `songs` 表做整表重建与碎片整理
-- 目标布局是 `audio_data` blob v2，而不是旧文档里写的 `Binary -> LargeBinary`
-- 日常情况下优先使用正常 `optimize`；只有 schema/layout 修正时才需要整表 rebuild
+默认按顺序处理所有表。指定 `--table images` 可单独生成或验证某张表。命令拒绝覆盖已有目标表。扫描批次默认上限为 4096 行，音频表进一步限制为 4 行，其余 Blob 表限制为 32 行。一个扫描批次不会单独提交一个版本。
+
+### 13.3 在线写入和切换
+
+1. 优先在只读快照上执行重写。准备切换时，暂停源端写入并等待已接收的写入完成。核对原表版本与当前版本，发生变化的表需要重新生成或同步。多张表之间没有统一事务。
+2. 若只有 `api_behavior_events` 发生了追加，在旧写入器已排空、新写入器尚未落盘时运行下列命令。它先检查新库每一行与源表前缀完全一致，再追加剩余行和更新索引。旧记录被修订、删除或重排时应重新生成这张表。
 
 ```bash
-# 默认 batch_size=10，适合内存有限的机器
-sf-cli rebuild-songs-table --db-path /mnt/wsl/data4tb/static-flow-data/lancedb-music
-
-# 调大 batch_size 加速（需更多内存）
-sf-cli rebuild-songs-table --db-path /mnt/wsl/data4tb/static-flow-data/lancedb-music --batch-size 50
+"$cli" db --db-path "$root/lancedb" catch-up-behavior-events --destination "$next/lancedb"
+"$cli" db --db-path "$root/lancedb" rewrite-storage --destination "$next/lancedb" --verify-only
 ```
 
-参数说明：
+3. 数据库根目录内的 Git 仓库、README 和其他非表文件需独立保留。表重写不包含 Lance 历史版本。相邻的 `lancedb.world.sqlite3` 单独管理，切换 Lance 目录时保持其原路径。
+4. 在隔离端口验证后端健康、文章和搜索、评论、原图、缩略图、交互资源、音乐和 HTTP Range。使用蓝绿切换时保持 Pingora 进程运行。将三个稳定入口指向同一代新目录，确保 CLI、后台任务和后端使用相同入口。
+5. 重复核对本地和公网接口及增量写入，确认没有进程仍在用旧目录。仅在已获授权且全部校验通过后清理已替换的旧表。若新库已收到独立写入，回滚前必须先核对并迁移这些写入。
 
-| 参数 | 默认值 | 说明 |
-|---|---|---|
-| `--db-path` | `./data/lancedb-music` | Music LanceDB 目录 |
-| `--batch-size` | `10` | 每批读写的行数，控制内存峰值 |
+### 13.4 单表维护命令
 
-### 13.4 内部执行流程
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ 1. 连接源 DB，统计 songs 总行数                              │
-│ 2. 创建临时 DB：{db_path}-rebuild                            │
-│ 3. 分批读取（offset + limit）                                │
-│    ├── 逐行反序列化为 RebuildRow（兼容 Binary/LargeBinary）   │
-│    └── 用目标 schema 构建 RecordBatch → 写入临时表            │
-│ 4. 在临时表上重建 FTS 索引（searchable_text）                 │
-│ 5. 原子文件系统交换：                                         │
-│    ├── songs.lance → songs.lance.bak（备份）                  │
-│    └── {tmp}/songs.lance → songs.lance（替换）                │
-│ 6. 清理临时 DB 目录                                          │
-│ 7. 输出：Rebuild complete: N songs                           │
-└─────────────────────────────────────────────────────────────┘
-```
-
-关键安全措施：
-- **原子交换**：先备份再替换，任何步骤失败不会丢失原始数据
-- **旧表保留**：`songs.lance.bak` 需手动确认后删除
-- **幂等启动**：若临时目录已存在（上次中断），会先清理再重建
-
-### 13.5 为其他表实现重建的参考模板
-
-当需要对 `articles`、`images` 等表执行类似重建时，可参照以下步骤在 `crates/store/` 和 `crates/cli/` 中实现：
-
-**1) `crates/store/src/*_store.rs` — 核心逻辑**
-
-```rust
-pub async fn rebuild_xxx_table(&self, batch_size: usize, db_uri: &str) -> Result<usize> {
-    // (a) 统计总行数
-    // (b) 创建 “{db_uri}-rebuild” 临时 DB
-    // (c) 分批读取：
-    //     - query().limit(batch_size).offset(offset)
-    //     - 反序列化为中间结构体 RebuildRow::from_batch()
-    //     - 用目标 schema 重新构建 RecordBatch
-    //     - 首批 create_table()，后续 add()
-    // (d) 在临时表上重建必要索引（FTS / 向量索引）
-    // (e) 原子交换：old → .bak，tmp → final
-    // (f) 清理临时目录
-}
-```
-
-**2) `crates/cli/src/cli.rs` — 注册子命令**
-
-```rust
-/// Rebuild xxx table with new schema.
-RebuildXxxTable {
-    #[arg(long, default_value = “...”)]
-    db_path: PathBuf,
-    #[arg(long, default_value = “10”)]
-    batch_size: usize,
-},
-```
-
-**3) `crates/cli/src/commands/rebuild_xxx.rs` — 入口**
-
-```rust
-pub async fn run(db_path: &Path, batch_size: usize) -> Result<()> {
-    let store = XxxDataStore::connect(&db_path.to_string_lossy()).await?;
-    let count = store.rebuild_xxx_table(batch_size, &db_path.to_string_lossy()).await?;
-    tracing::info!(“Rebuild complete: {count} rows.”);
-    Ok(())
-}
-```
-
-**4) `crates/cli/src/commands/mod.rs` — 注册 dispatch**
-
-```rust
-pub mod rebuild_xxx;
-
-// match 分支
-Commands::RebuildXxxTable { db_path, batch_size } =>
-    rebuild_xxx::run(&db_path, batch_size).await,
-```
-
-### 13.6 重建后验证清单
+需要原地维护时先停止该表的写入。以下命令会在换表前校验新表，原表保存在命令输出的备份路径。
 
 ```bash
-# 1. 确认行数一致
-sf-cli db --db-path <db_path> count-rows <table>
-
-# 2. 检查 schema（确认目标列类型已变更）
-sf-cli db --db-path <db_path> describe-table <table>
-
-# 3. 抽查数据完整性
-sf-cli db --db-path <db_path> query-rows <table> --limit 3 --format vertical
-
-# 4. 验证 FTS / 向量检索仍可用
-sf-cli api --db-path <db_path> search --q “关键词”
-
-# 5. 确认无误后手动删除备份
-rm -rf <db_path>/<table>.lance.bak
+"$cli" db --db-path "$root/lancedb" rebuild-table-stable images
+"$cli" db --db-path "$root/lancedb" migrate-images-blob-v2
+"$cli" rebuild-songs-table --db-path "$root/lancedb-music" --batch-size 4
 ```
 
-### 13.7 注意事项
-
-- **batch_size 选择**：含二进制大字段（如 `audio_data`、`images.data`）时建议 5–20；纯文本表可设到 100–500
-- **磁盘空间**：重建期间需要约 2× 表空间（原表 + 临时表 + 备份）
-- **并发安全**：重建期间应停止对目标表的写入（停 backend 或暂停 worker）
-- **向量列处理**：`RebuildRow` 需兼容 nullable 向量；维度不匹配时 `append(false)` 标记为 null
-- **LargeBinary vs Binary**：>2GB 的单行二进制值必须用 `LargeBinary`（offset 为 i64）；一般场景 `Binary`（i32 offset）足够
+前两条对已满足当前格式要求的表默认跳过，最后一条强制重建歌曲表。仅补充可空列时可使用 LanceDB 的 `add_columns().transform(NewColumnTransform::AllNulls(...)).execute()`。

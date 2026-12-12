@@ -3,6 +3,9 @@
 
 # Binary output directory
 BIN_DIR ?= ./bin
+ifeq ($(shell uname -s),Darwin)
+export CARGO_TARGET_DIR ?= $(HOME)/static-flow-data/cargo-target/static_flow
+endif
 CARGO_TARGET_ROOT ?= $(or $(CARGO_TARGET_DIR),./target)
 TARGET_DIR ?= $(CARGO_TARGET_ROOT)/release
 BACKEND_TARGET_DIR ?= $(CARGO_TARGET_ROOT)/release-backend
@@ -131,7 +134,7 @@ bin:
 # 编译 CLI binary
 bin-cli:
 	@echo "📦 编译 sf-cli ..."
-	@cargo build -p sf-cli --release
+	@cargo build --locked -p sf-cli --release --jobs 4
 	@mkdir -p $(BIN_DIR)
 	@cp $(TARGET_DIR)/sf-cli $(BIN_DIR)/sf-cli
 	@echo "✅ 输出: $(BIN_DIR)/sf-cli"
@@ -139,7 +142,7 @@ bin-cli:
 # 编译 backend binary (release-backend profile: keeps symbols for memory profiler)
 bin-backend:
 	@echo "📦 编译 static-flow-backend ..."
-	@cmd="cargo build -p static-flow-backend --profile release-backend"; \
+	@cmd="cargo build --locked -p static-flow-backend --profile release-backend --jobs 1"; \
 	if [ "$(BACKEND_DEFAULT_FEATURES)" = "0" ]; then \
 		cmd="$$cmd --no-default-features"; \
 	fi; \

@@ -1,26 +1,22 @@
 # StaticFlow Publish Checklist
 
 ## 1. CLI and DB Preflight
-Resolve CLI in order:
-1. `./target/release/sf-cli`
-2. `./target/debug/sf-cli`
-3. `../target/release/sf-cli`
-4. `sf-cli`
+Use the target directory defined in AGENTS.md. On macOS this is
+`$HOME/static-flow-data/cargo-target/static_flow`. On WSL use the data4tb mount.
+Run only a current build of `$CARGO_TARGET_DIR/release/sf-cli` or
+`$CARGO_TARGET_DIR/debug/sf-cli`. Rebuild after changes to the checkout or
+storage submodules. Verify the database path and storage layout before writing.
 
-If the checkout is newer than the chosen binary, rebuild first:
-`cargo build -p sf-cli --release`
-
-Do not prefer legacy `./bin/sf-cli` snapshots for storage-format-sensitive writes.
-
-Smoke test:
 ```bash
-<cli> --help
+cargo build --locked -p sf-cli --release --jobs 4
+"$CARGO_TARGET_DIR/release/sf-cli" --help
+"$CARGO_TARGET_DIR/release/sf-cli" db --db-path "$DB_ROOT/lancedb" audit-storage
 ```
 
-Build if missing:
-```bash
-cargo build -p sf-cli --release
-```
+All production tables use stable row IDs. The managed payload columns are
+`images.data`, `interactive_assets.bytes` and `songs.audio_data`. Follow the
+[offline migration procedure](../../../docs/cli-user-guide.zh.md#13-表重建与整库迁移)
+if a table needs conversion.
 
 Check DB tables:
 ```bash

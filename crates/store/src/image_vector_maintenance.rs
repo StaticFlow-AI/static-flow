@@ -6,14 +6,12 @@ use anyhow::{Context, Result};
 #[cfg(not(target_arch = "wasm32"))]
 use arrow_array::{
     builder::{FixedSizeListBuilder, Float32Builder, StringBuilder},
-    Array, BinaryArray, LargeBinaryArray, RecordBatch, RecordBatchIterator, StringArray,
+    RecordBatch, StringArray,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use arrow_schema::{DataType, Field, Schema};
 #[cfg(not(target_arch = "wasm32"))]
 use futures::TryStreamExt;
-#[cfg(not(target_arch = "wasm32"))]
-use lance::datatypes::BlobHandling;
 #[cfg(not(target_arch = "wasm32"))]
 use lancedb::Table;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,42 +68,42 @@ pub async fn reembed_image_vectors(
         options.batch_size = 1;
     }
 
-    let dataset = table
+    let snapshot = table.checkout_current().await?;
+    let dataset = snapshot
         .dataset()
         .ok_or_else(|| anyhow::anyhow!("table `{}` has no native dataset", table.name()))?
         .get()
         .await
         .context("failed to load images dataset for vector re-embed")?;
     let mut scanner = dataset.scan();
-    scanner.project(&["id", "filename", "data"])?;
+    scanner
+        .project(&["id", "filename"])?
+        .with_row_id()
+        .batch_size(options.batch_size.min(32));
     if options.scope == ImageReembedScope::MissingOnly {
         scanner.filter("vector IS NULL")?;
     }
     if let Some(limit) = options.limit {
         scanner.limit(Some(limit as i64), None)?;
     }
-    scanner.blob_handling(BlobHandling::AllBinary);
-
-    let batches = scanner
+    let mut batches = scanner
         .try_into_stream()
         .await
-        .context("failed to query image rows for vector re-embed")?
-        .try_collect::<Vec<_>>()
-        .await
-        .context("failed to read image rows for vector re-embed")?;
+        .context("failed to query images for re-embedding")?;
 
     let mut updates: Vec<(String, Option<Vec<f32>>)> = Vec::new();
     let mut stats = ImageReembedStats::default();
 
-    for batch in &batches {
-        let ids = downcast_string(batch, "id")?;
-        let filenames = downcast_string(batch, "filename")?;
+    while let Some(batch) = batches.try_next().await? {
+        let ids = downcast_string(&batch, "id")?;
+        let filenames = downcast_string(&batch, "filename")?;
+        let payloads = crate::storage::fetch_payloads(&snapshot, "data", &batch).await?;
 
         for row in 0..batch.num_rows() {
             stats.scanned_rows += 1;
             let id = ids.value(row).to_string();
             let filename = filenames.value(row);
-            let image_bytes = binary_like_value(batch, "data", row)?;
+            let image_bytes = payloads.value(row);
 
             match embed_image_bytes(image_bytes) {
                 Ok(vector) => {
@@ -138,12 +136,8 @@ pub async fn reembed_image_vectors(
     }
 
     for chunk in updates.chunks(options.batch_size) {
-        let batch = build_image_vector_update_batch(chunk)?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema);
-        let mut merge = table.merge_insert(&["id"]);
-        merge.when_matched_update_all(None);
-        merge.execute(Box::new(batches)).await?;
+        let batch = build_image_vector_update_batch(chunk, None)?;
+        crate::storage::update_metadata(table, batch).await?;
         stats.updated_rows += chunk.len();
     }
 
@@ -151,8 +145,13 @@ pub async fn reembed_image_vectors(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn build_image_vector_update_batch(updates: &[(String, Option<Vec<f32>>)]) -> Result<RecordBatch> {
-    let schema = Arc::new(Schema::new(vec![
+/// Build a partial merge that leaves the original image and thumbnail
+/// untouched.
+pub fn build_image_vector_update_batch(
+    updates: &[(String, Option<Vec<f32>>)],
+    metadata: Option<&[String]>,
+) -> Result<RecordBatch> {
+    let mut fields = vec![
         Field::new("id", DataType::Utf8, false),
         Field::new(
             "vector",
@@ -162,7 +161,7 @@ fn build_image_vector_update_batch(updates: &[(String, Option<Vec<f32>>)]) -> Re
             ),
             true,
         ),
-    ]));
+    ];
 
     let mut id_builder = StringBuilder::new();
     let mut vector_builder =
@@ -194,10 +193,13 @@ fn build_image_vector_update_batch(updates: &[(String, Option<Vec<f32>>)]) -> Re
         }
     }
 
-    Ok(RecordBatch::try_new(schema, vec![
-        Arc::new(id_builder.finish()),
-        Arc::new(vector_builder.finish()),
-    ])?)
+    let mut columns: Vec<arrow_array::ArrayRef> =
+        vec![Arc::new(id_builder.finish()), Arc::new(vector_builder.finish())];
+    if let Some(values) = metadata {
+        fields.push(Field::new("metadata", DataType::Utf8, false));
+        columns.push(Arc::new(StringArray::from_iter_values(values)));
+    }
+    Ok(RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)?)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -211,20 +213,4 @@ fn downcast_string<'a>(batch: &'a RecordBatch, column: &str) -> Result<&'a Strin
         .as_any()
         .downcast_ref::<StringArray>()
         .ok_or_else(|| anyhow::anyhow!("column `{column}` is not StringArray"))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn binary_like_value<'a>(batch: &'a RecordBatch, column: &str, row: usize) -> Result<&'a [u8]> {
-    let index = batch
-        .schema()
-        .index_of(column)
-        .with_context(|| format!("missing column `{column}`"))?;
-    let array = batch.column(index);
-    if let Some(binary) = array.as_any().downcast_ref::<BinaryArray>() {
-        return Ok(binary.value(row));
-    }
-    if let Some(binary) = array.as_any().downcast_ref::<LargeBinaryArray>() {
-        return Ok(binary.value(row));
-    }
-    Err(anyhow::anyhow!("column `{column}` is not BinaryArray/LargeBinaryArray"))
 }

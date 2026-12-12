@@ -3,13 +3,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use arrow_array::{
     builder::{
-        BinaryBuilder, FixedSizeListBuilder, Float32Builder, Int32Builder, ListBuilder,
-        StringBuilder, TimestampMillisecondBuilder,
+        BinaryBuilder, FixedSizeListBuilder, Float32Builder, Int32Builder, LargeBinaryBuilder,
+        ListBuilder, StringBuilder, TimestampMillisecondBuilder,
     },
     ArrayRef, RecordBatch,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
-use lance::{blob_field, BlobArrayBuilder};
 use serde::{Deserialize, Serialize};
 use static_flow_embedding::{IMAGE_VECTOR_DIM, TEXT_VECTOR_DIM_EN, TEXT_VECTOR_DIM_ZH};
 
@@ -62,21 +61,21 @@ pub fn article_schema() -> Arc<Schema> {
     Arc::new(Schema::new(vec![
         Field::new("id", DataType::Utf8, false),
         Field::new("title", DataType::Utf8, false),
-        Field::new("content", DataType::Utf8, false),
-        Field::new("content_en", DataType::Utf8, true),
+        static_flow_store::storage::compressed_utf8_field("content", false),
+        static_flow_store::storage::compressed_utf8_field("content_en", true),
         Field::new("summary", DataType::Utf8, false),
-        Field::new("detailed_summary", DataType::Utf8, true),
+        static_flow_store::storage::compressed_utf8_field("detailed_summary", true),
         Field::new(
             "tags",
             DataType::List(Arc::new(Field::new("item", DataType::Utf8, true))),
             false,
         ),
-        Field::new("category", DataType::Utf8, false),
-        Field::new("author", DataType::Utf8, false),
+        static_flow_store::storage::low_cardinality_utf8_field("category", false),
+        static_flow_store::storage::low_cardinality_utf8_field("author", false),
         Field::new("date", DataType::Utf8, false),
         Field::new("featured_image", DataType::Utf8, true),
         Field::new("read_time", DataType::Int32, false),
-        Field::new("article_kind", DataType::Utf8, true),
+        static_flow_store::storage::low_cardinality_utf8_field("article_kind", true),
         Field::new("source_url", DataType::Utf8, true),
         Field::new("interactive_page_id", DataType::Utf8, true),
         Field::new(
@@ -101,10 +100,10 @@ pub fn article_schema() -> Arc<Schema> {
 }
 
 pub fn image_schema() -> Arc<Schema> {
-    Arc::new(Schema::new(vec![
+    static_flow_store::storage::managed_schema(Schema::new(vec![
         Field::new("id", DataType::Utf8, false),
         Field::new("filename", DataType::Utf8, false),
-        blob_field("data", false),
+        lancedb::blob("data", false),
         Field::new("thumbnail", DataType::Binary, true),
         Field::new(
             "vector",
@@ -278,10 +277,10 @@ pub fn build_article_batch(records: &[ArticleRecord]) -> Result<RecordBatch> {
     Ok(RecordBatch::try_new(schema, arrays)?)
 }
 
-pub fn build_image_batch(records: &[ImageRecord]) -> Result<RecordBatch> {
+pub fn build_image_batch(records: &[&ImageRecord]) -> Result<RecordBatch> {
     let mut id_builder = StringBuilder::new();
     let mut filename_builder = StringBuilder::new();
-    let mut data_builder = BlobArrayBuilder::new(records.len());
+    let mut data_builder = LargeBinaryBuilder::new();
     let mut thumb_builder = BinaryBuilder::new();
     let mut vector_builder =
         FixedSizeListBuilder::new(Float32Builder::new(), IMAGE_VECTOR_DIM as i32)
@@ -292,7 +291,7 @@ pub fn build_image_batch(records: &[ImageRecord]) -> Result<RecordBatch> {
     for record in records {
         id_builder.append_value(&record.id);
         filename_builder.append_value(&record.filename);
-        data_builder.push_bytes(&record.data)?;
+        data_builder.append_value(&record.data);
 
         if let Some(thumb) = &record.thumbnail {
             thumb_builder.append_value(thumb);
@@ -330,7 +329,7 @@ pub fn build_image_batch(records: &[ImageRecord]) -> Result<RecordBatch> {
     let arrays: Vec<ArrayRef> = vec![
         Arc::new(id_builder.finish()),
         Arc::new(filename_builder.finish()),
-        data_builder.finish()?,
+        static_flow_store::storage::blob_array(data_builder.finish())?,
         Arc::new(thumb_builder.finish()),
         Arc::new(vector_builder.finish()),
         Arc::new(metadata_builder.finish()),

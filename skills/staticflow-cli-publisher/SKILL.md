@@ -42,11 +42,10 @@ It is a publish/verify skill, not a table-repair skill.
 - Optional docs: `README.md`, `docs/cli-user-guide.zh.md`
 
 ## Preconditions
-1. Resolve CLI in this order:
-   - `./target/release/sf-cli`
-   - `./target/debug/sf-cli`
-   - `../target/release/sf-cli`
-   - `sf-cli` from `PATH`
+1. Use the current checkout and the OS-specific Cargo target from `AGENTS.md`.
+   On macOS use `$HOME/static-flow-data/cargo-target/static_flow`. Prefer the
+   freshly built `$CARGO_TARGET_DIR/release/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
+   For managed Blob v2, never use binaries built before the storage upgrade.
 2. Verify CLI works: `<cli> --help`
    - Build if needed: `cargo build -p sf-cli --release`
 3. If the checkout is newer than the chosen binary, rebuild before use.

@@ -20,7 +20,10 @@ use static_flow_store::{
     music_store::MusicDataStore,
     music_wish_store::MusicWishStore,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+};
 
 #[cfg(feature = "local-media")]
 use crate::media_proxy::MediaProxyState;
@@ -244,12 +247,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub async fn new(
+    pub async fn start(
         content_db_uri: &str,
         comments_db_uri: &str,
         music_db_uri: &str,
         frontend_dist_dir: impl Into<PathBuf>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, JoinHandle<Result<()>>)> {
         tracing::info!(
             content_db_uri,
             comments_db_uri,
@@ -330,11 +333,8 @@ impl AppState {
             "resolved admin access configuration"
         );
 
-        let behavior_event_tx = spawn_behavior_event_flusher(
-            store.clone(),
-            api_behavior_runtime_config.clone(),
-            shutdown_rx.clone(),
-        );
+        let (behavior_event_tx, flusher) =
+            spawn_behavior_event_flusher(store.clone(), api_behavior_runtime_config.clone());
         #[cfg(feature = "local-media")]
         let media_proxy = MediaProxyState::from_env()?;
 
@@ -354,7 +354,7 @@ impl AppState {
         let app_shutdown_rx = shutdown_tx.subscribe();
         tracing::info!("application state initialized successfully");
 
-        Ok(Self {
+        let state = Self {
             world_db_path: PathBuf::from(content_db_uri).with_extension("world.sqlite3"),
             store,
             comment_store,
@@ -392,14 +392,16 @@ impl AppState {
             llm_access_admin_proxy,
             #[cfg(feature = "local-media")]
             media_proxy,
-        })
+        };
+        Ok((state, flusher))
     }
 
     pub(crate) async fn load_index_html_template(&self) -> String {
         load_frontend_index_html(self.frontend_dist_dir.as_ref()).await
     }
 
-    /// Signal all background tasks to shut down gracefully.
+    /// Stop maintenance and long-running responses. Analytics drains after the
+    /// last sender exits.
     pub fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
     }
@@ -591,108 +593,43 @@ fn estimate_behavior_event_bytes(event: &NewApiBehaviorEventInput) -> usize {
         + event.trace_id.len()
 }
 
+/// Drain the channel on shutdown, including events still being enriched by
+/// request tasks. Measure the flush interval from the first event in a batch
+/// so a steady trickle of traffic cannot indefinitely postpone persistence.
 fn spawn_behavior_event_flusher(
     store: Arc<StaticFlowDataStore>,
     runtime_config: Arc<RwLock<ApiBehaviorRuntimeConfig>>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) -> mpsc::Sender<NewApiBehaviorEventInput> {
+) -> (mpsc::Sender<NewApiBehaviorEventInput>, JoinHandle<Result<()>>) {
     let (tx, mut rx) = mpsc::channel::<NewApiBehaviorEventInput>(BEHAVIOR_CHANNEL_CAPACITY);
-
-    tokio::spawn(async move {
-        let initial_config = behavior_flush_config(&runtime_config.read());
-        let mut buffer = Vec::with_capacity(initial_config.batch_size);
-        let mut buffered_bytes = 0usize;
-        let mut flush_count: u64 = 0;
-
-        loop {
-            let flush_config = {
-                let config = runtime_config.read().clone();
-                behavior_flush_config(&config)
-            };
-            tokio::select! {
-                biased;
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
-                        if !buffer.is_empty() {
-                            if let Err(err) = store
-                                .append_api_behavior_events(std::mem::take(&mut buffer))
-                                .await
-                            {
-                                tracing::warn!("final behavior event flush failed: {err:#}");
-                            }
-                        }
-                        tracing::info!("behavior event flusher shutting down (shutdown signal)");
-                        return;
-                    }
+    let task = tokio::spawn(async move {
+        while let Some(first) = rx.recv().await {
+            let config = behavior_flush_config(&runtime_config.read());
+            let deadline = tokio::time::Instant::now() + config.flush_interval;
+            let mut buffered_bytes = estimate_behavior_event_bytes(&first);
+            let mut batch = Vec::with_capacity(config.batch_size);
+            batch.push(first);
+            while batch.len() < config.batch_size && buffered_bytes < config.max_buffer_bytes {
+                let Ok(Some(input)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+                    break;
+                };
+                buffered_bytes =
+                    buffered_bytes.saturating_add(estimate_behavior_event_bytes(&input));
+                batch.push(input);
+            }
+            let count = batch.len();
+            if let Err(err) = store.append_api_behavior_events(batch).await {
+                if rx.is_closed() {
+                    return Err(err.context("final behavior event flush failed"));
                 }
-                maybe_event = rx.recv() => {
-                    match maybe_event {
-                        Some(input) => {
-                            buffered_bytes =
-                                buffered_bytes.saturating_add(estimate_behavior_event_bytes(&input));
-                            buffer.push(input);
-                            while buffer.len() < flush_config.batch_size
-                                && buffered_bytes < flush_config.max_buffer_bytes
-                            {
-                                match rx.try_recv() {
-                                    Ok(input) => {
-                                        buffered_bytes = buffered_bytes
-                                            .saturating_add(estimate_behavior_event_bytes(&input));
-                                        buffer.push(input);
-                                    },
-                                    Err(_) => break,
-                                }
-                            }
-                            if buffer.len() >= flush_config.batch_size
-                                || buffered_bytes >= flush_config.max_buffer_bytes
-                            {
-                                let batch = std::mem::take(&mut buffer);
-                                buffered_bytes = 0;
-                                let count = batch.len();
-
-                                if let Err(err) = store.append_api_behavior_events(batch).await {
-                                    tracing::warn!("behavior event batch flush failed ({count} events): {err:#}");
-                                    continue;
-                                }
-
-                                flush_count += 1;
-                                tracing::debug!("flushed {count} behavior events (flush #{flush_count})");
-                            }
-                        },
-                        None => {
-                            if !buffer.is_empty() {
-                                if let Err(err) = store
-                                    .append_api_behavior_events(std::mem::take(&mut buffer))
-                                    .await
-                                {
-                                    tracing::warn!("final behavior event flush failed: {err:#}");
-                                }
-                            }
-                            tracing::info!("behavior event flusher shutting down");
-                            return;
-                        }
-                    }
-                }
-                _ = tokio::time::sleep(flush_config.flush_interval) => {
-                    if !buffer.is_empty() {
-                        let batch = std::mem::take(&mut buffer);
-                        buffered_bytes = 0;
-                        let count = batch.len();
-
-                        if let Err(err) = store.append_api_behavior_events(batch).await {
-                            tracing::warn!("behavior event timed flush failed ({count} events): {err:#}");
-                            continue;
-                        }
-
-                        flush_count += 1;
-                        tracing::debug!("flushed {count} behavior events (flush #{flush_count})");
-                    }
-                }
+                tracing::error!("behavior event flush failed ({count} events): {err:#}");
+            } else {
+                tracing::debug!("flushed {count} behavior events");
             }
         }
+        tracing::info!("behavior event queue drained");
+        Ok(())
     });
-
-    tx
+    (tx, task)
 }
 
 #[cfg(test)]
@@ -700,6 +637,47 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[tokio::test]
+    async fn shutdown_persists_queued_and_partially_buffered_events() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Arc::new(StaticFlowDataStore::connect(&tmp.path().to_string_lossy()).await?);
+        let config = ApiBehaviorRuntimeConfig {
+            flush_batch_size: 3,
+            flush_interval_seconds: 600,
+            ..Default::default()
+        };
+        let (sender, task) =
+            spawn_behavior_event_flusher(store.clone(), Arc::new(RwLock::new(config)));
+        for i in 0..7 {
+            sender
+                .send(NewApiBehaviorEventInput {
+                    event_id: format!("event-{i}"),
+                    occurred_at: 1_800_000_000_000 + i,
+                    client_source: "test".into(),
+                    method: "GET".into(),
+                    path: "/api/articles".into(),
+                    query: String::new(),
+                    page_path: String::new(),
+                    referrer: None,
+                    status_code: 200,
+                    latency_ms: 5,
+                    client_ip: "127.0.0.1".into(),
+                    ip_region: String::new(),
+                    ua_raw: None,
+                    device_type: "test".into(),
+                    os_family: String::new(),
+                    browser_family: String::new(),
+                    request_id: format!("req-{i}"),
+                    trace_id: String::new(),
+                })
+                .await?;
+        }
+        drop(sender);
+        tokio::time::timeout(Duration::from_secs(20), task).await???;
+        assert_eq!(store.count_api_behavior_events_with_filter(None).await?, 7);
+        Ok(())
+    }
 
     #[test]
     fn compaction_runtime_config_defaults_prune_to_zero_hours() {

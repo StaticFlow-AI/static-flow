@@ -17,7 +17,7 @@ source "$ROOT_DIR/scripts/lib_local_media_proxy_env.sh"
 # ---------------------------------------------------------------------------
 # Defaults
 # ---------------------------------------------------------------------------
-DB_ROOT="${DB_ROOT:-/mnt/wsl/data4tb/static-flow-data}"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 DB_PATH="${DB_PATH:-${LANCEDB_URI:-$DB_ROOT/lancedb}}"
 COMMENTS_DB_PATH="${COMMENTS_DB_PATH:-${COMMENTS_LANCEDB_URI:-$DB_ROOT/lancedb-comments}}"
 MUSIC_DB_PATH="${MUSIC_DB_PATH:-${MUSIC_LANCEDB_URI:-$DB_ROOT/lancedb-music}}"
@@ -45,7 +45,7 @@ Options:
   -h, --help       Show this help
 
 Environment variables (all optional):
-  DB_ROOT              Data root (default: /mnt/wsl/data4tb/static-flow-data)
+  DB_ROOT              Data root (macOS defaults to $HOME/static-flow-data)
   DB_PATH              Content DB override
   COMMENTS_DB_PATH     Comments DB override
   MUSIC_DB_PATH        Music DB override
@@ -102,14 +102,14 @@ resolve_backend_bin() {
   if [[ -x "$ROOT_DIR/bin/static-flow-backend" ]]; then
     echo "$ROOT_DIR/bin/static-flow-backend"; return
   fi
-  if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
-    echo "$ROOT_DIR/target/release-backend/static-flow-backend"; return
+  if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
+    echo "$CARGO_TARGET_DIR/release-backend/static-flow-backend"; return
   fi
-  if [[ -x "$ROOT_DIR/target/release/static-flow-backend" ]]; then
-    echo "$ROOT_DIR/target/release/static-flow-backend"; return
+  if [[ -x "$CARGO_TARGET_DIR/release/static-flow-backend" ]]; then
+    echo "$CARGO_TARGET_DIR/release/static-flow-backend"; return
   fi
-  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
-    echo "$ROOT_DIR/target/debug/static-flow-backend"; return
+  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
+    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"; return
   fi
   fail "Backend binary not found. Run with --build or: cargo build --profile release-backend -p static-flow-backend"
 }
@@ -124,9 +124,11 @@ fi
 
 if [[ "$BUILD_BACKEND" == "true" ]]; then
   log "Building backend (release-backend profile)..."
-  cargo build --profile release-backend -p static-flow-backend
+  cargo build --locked --profile release-backend -p static-flow-backend --jobs 1
   # Copy to bin/ for consistency
-  cp "$ROOT_DIR/target/release-backend/static-flow-backend" "$ROOT_DIR/bin/static-flow-backend"
+  mkdir -p "$ROOT_DIR/bin"
+  install -m 755 "$CARGO_TARGET_DIR/release-backend/static-flow-backend" "$ROOT_DIR/bin/static-flow-backend.new"
+  mv -f "$ROOT_DIR/bin/static-flow-backend.new" "$ROOT_DIR/bin/static-flow-backend"
   log "Binary copied to bin/static-flow-backend"
 fi
 
@@ -142,7 +144,7 @@ if [[ ! -f "$FRONTEND_DIST_DIR/index.html" ]]; then
 fi
 
 # Check port
-if ss -tlnp 2>/dev/null | grep -q ":${PORT} "; then
+if staticflow_port_in_use "$PORT"; then
   fail "Port $PORT is already in use"
 fi
 

@@ -11,6 +11,7 @@ source "$ROOT_DIR/scripts/lib_local_media_proxy_env.sh"
 # 3) DB_ROOT + fixed subdirs (lancedb, lancedb-comments)
 # 4) built-in tmp default
 DB_ROOT="${DB_ROOT:-$ROOT_DIR/tmp/cli-e2e-run}"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 DB_PATH="${DB_PATH:-${LANCEDB_URI:-$DB_ROOT/lancedb}}"
 COMMENTS_DB_PATH="${COMMENTS_DB_PATH:-${COMMENTS_LANCEDB_URI:-$DB_ROOT/lancedb-comments}}"
 MUSIC_DB_PATH="${MUSIC_DB_PATH:-${MUSIC_LANCEDB_URI:-$DB_ROOT/lancedb-music}}"

@@ -1,11 +1,13 @@
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 
 use anyhow::{Context, Result};
 use image::{GenericImageView, ImageFormat};
 use static_flow_embedding::embed_image_bytes;
 
 use crate::{
-    db::{connect_db, ensure_vector_index, optimize_table_indexes, upsert_images},
+    db::{
+        connect_db, ensure_vector_index, image_batch_full, optimize_table_indexes, upsert_images,
+    },
     schema::ImageRecord,
     utils::{
         collect_image_files, encode_thumbnail, hash_bytes, rasterize_svg_for_embedding,
@@ -35,10 +37,21 @@ pub async fn run(
     }
 
     let mut records = Vec::new();
+    let mut buffered_bytes = 0;
+    let mut seen = HashSet::new();
     for path in files {
         let bytes =
             fs::read(&path).with_context(|| format!("failed to read image {}", path.display()))?;
         let id = hash_bytes(&bytes);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if image_batch_full(records.len(), buffered_bytes, bytes.len()) {
+            upsert_images(&table, &records).await?;
+            records.clear();
+            buffered_bytes = 0;
+        }
+        buffered_bytes += bytes.len();
         let filename = relative_filename(dir, &path);
 
         let mut metadata = serde_json::json!({
@@ -127,9 +140,7 @@ pub async fn run(
         });
     }
 
-    for chunk in records.chunks(64) {
-        upsert_images(&table, chunk).await?;
-    }
+    upsert_images(&table, &records).await?;
 
     if let Err(err) = ensure_vector_index(&table, "vector").await {
         tracing::warn!("Failed to create vector index on images: {err}");
@@ -141,6 +152,6 @@ pub async fn run(
         }
     }
 
-    tracing::info!("Wrote {} images to LanceDB.", records.len());
+    tracing::info!("Wrote {} images to LanceDB.", seen.len());
     Ok(())
 }

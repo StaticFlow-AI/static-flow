@@ -58,11 +58,10 @@ Notes:
 - Backend judges success by result file content, not stdout.
 - Keep stdout/stderr streaming for execution trace.
 - Do not install/copy/remove skill files at runtime.
-- The payload JSON includes `sf_cli_path`. Use that exact binary for every
-  `sf-cli` command in this run.
-- That path is rebuilt by the backend when the current checkout is newer than
-  the last `sf-cli` build. Do not replace it with `./bin/sf-cli` or any stale
-  snapshot under `target/`.
+- Use the payload's sf_cli_path and music_db_path for every sf-cli command.
+  They correspond to SF_CLI_PATH and MUSIC_DB_PATH in the skill examples.
+- The backend checks the CLI build against the current checkout. Do not
+  substitute a different binary or a database from another generation.
 - Before starting, read any of these if present in workdir: AGENTS.md, CLAUDE.md, README.md, CONTRIBUTING.md
 EOF
 

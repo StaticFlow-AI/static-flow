@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use arrow_array::{RecordBatch, RecordBatchIterator, RecordBatchReader};
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use lancedb::{
     index::{scalar::BTreeIndexBuilder, Index},
@@ -295,11 +294,8 @@ pub fn llm_gateway_sponsor_requests_schema() -> Arc<Schema> {
 /// Ensure the key table exists, is migrated to the latest columns, and has the
 /// required scalar indexes.
 pub async fn ensure_keys_table(db: &Connection) -> Result<Table> {
-    let table = ensure_table(db, LLM_GATEWAY_KEYS_TABLE, llm_gateway_keys_schema(), &[
-        ("new_table_enable_stable_row_ids", "true"),
-        ("new_table_enable_v2_manifest_paths", "true"),
-    ])
-    .await?;
+    let table =
+        crate::storage::ensure_table(db, LLM_GATEWAY_KEYS_TABLE, llm_gateway_keys_schema()).await?;
     let schema = table.schema().await?;
     if schema.field_with_name("usage_billable_tokens").is_err() {
         tracing::info!(
@@ -307,14 +303,13 @@ pub async fn ensure_keys_table(db: &Connection) -> Result<Table> {
             "Adding missing usage_billable_tokens column to llm gateway keys table"
         );
         table
-            .add_columns(
-                NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                    "usage_billable_tokens",
-                    DataType::UInt64,
-                    true,
-                )]))),
-                None,
-            )
+            .add_columns()
+            .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+                "usage_billable_tokens",
+                DataType::UInt64,
+                true,
+            )]))))
+            .execute()
             .await
             .context("failed to add usage_billable_tokens to llm_gateway_keys")?;
     }
@@ -345,12 +340,12 @@ pub async fn ensure_keys_table(db: &Connection) -> Result<Table> {
 
 /// Create or migrate the reusable account-groups table.
 pub async fn ensure_account_groups_table(db: &Connection) -> Result<Table> {
-    let table =
-        ensure_table(db, LLM_GATEWAY_ACCOUNT_GROUPS_TABLE, llm_gateway_account_groups_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
-        .await?;
+    let table = crate::storage::ensure_table(
+        db,
+        LLM_GATEWAY_ACCOUNT_GROUPS_TABLE,
+        llm_gateway_account_groups_schema(),
+    )
+    .await?;
     ensure_scalar_index(&table, "id").await?;
     ensure_scalar_index(&table, "provider_type").await?;
     Ok(table)
@@ -358,12 +353,12 @@ pub async fn ensure_account_groups_table(db: &Connection) -> Result<Table> {
 
 /// Ensure the usage-event table exists and has the latest columns/indexes.
 pub async fn ensure_usage_events_table(db: &Connection) -> Result<Table> {
-    let table =
-        ensure_table(db, LLM_GATEWAY_USAGE_EVENTS_TABLE, llm_gateway_usage_events_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
-        .await?;
+    let table = crate::storage::ensure_table(
+        db,
+        LLM_GATEWAY_USAGE_EVENTS_TABLE,
+        llm_gateway_usage_events_schema(),
+    )
+    .await?;
     ensure_nullable_utf8_column(&table, "key_name").await?;
     ensure_nullable_utf8_column(&table, "request_method").await?;
     ensure_nullable_utf8_column(&table, "request_url").await?;
@@ -401,12 +396,12 @@ pub async fn ensure_usage_events_table(db: &Connection) -> Result<Table> {
 
 /// Ensure the singleton runtime-config table exists.
 pub async fn ensure_runtime_config_table(db: &Connection) -> Result<Table> {
-    let table =
-        ensure_table(db, LLM_GATEWAY_RUNTIME_CONFIG_TABLE, llm_gateway_runtime_config_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
-        .await?;
+    let table = crate::storage::ensure_table(
+        db,
+        LLM_GATEWAY_RUNTIME_CONFIG_TABLE,
+        llm_gateway_runtime_config_schema(),
+    )
+    .await?;
     // Backfill max_request_body_bytes for configs created before body-size
     // limiting.
     ensure_nullable_u64_column(&table, "max_request_body_bytes").await?;
@@ -440,12 +435,12 @@ pub async fn ensure_runtime_config_table(db: &Connection) -> Result<Table> {
 
 /// Ensure the proxy-config inventory table exists.
 pub async fn ensure_proxy_configs_table(db: &Connection) -> Result<Table> {
-    let table =
-        ensure_table(db, LLM_GATEWAY_PROXY_CONFIGS_TABLE, llm_gateway_proxy_configs_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
-        .await?;
+    let table = crate::storage::ensure_table(
+        db,
+        LLM_GATEWAY_PROXY_CONFIGS_TABLE,
+        llm_gateway_proxy_configs_schema(),
+    )
+    .await?;
     ensure_nullable_utf8_column(&table, "proxy_username").await?;
     ensure_nullable_utf8_column(&table, "proxy_password").await?;
     ensure_scalar_index(&table, "id").await?;
@@ -455,12 +450,12 @@ pub async fn ensure_proxy_configs_table(db: &Connection) -> Result<Table> {
 
 /// Ensure the provider-binding table exists.
 pub async fn ensure_proxy_bindings_table(db: &Connection) -> Result<Table> {
-    let table =
-        ensure_table(db, LLM_GATEWAY_PROXY_BINDINGS_TABLE, llm_gateway_proxy_bindings_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
-        .await?;
+    let table = crate::storage::ensure_table(
+        db,
+        LLM_GATEWAY_PROXY_BINDINGS_TABLE,
+        llm_gateway_proxy_bindings_schema(),
+    )
+    .await?;
     ensure_scalar_index(&table, "provider_type").await?;
     ensure_scalar_index(&table, "proxy_config_id").await?;
     Ok(table)
@@ -468,12 +463,12 @@ pub async fn ensure_proxy_bindings_table(db: &Connection) -> Result<Table> {
 
 /// Ensure the token-request queue table exists.
 pub async fn ensure_token_requests_table(db: &Connection) -> Result<Table> {
-    let table =
-        ensure_table(db, LLM_GATEWAY_TOKEN_REQUESTS_TABLE, llm_gateway_token_requests_schema(), &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ])
-        .await?;
+    let table = crate::storage::ensure_table(
+        db,
+        LLM_GATEWAY_TOKEN_REQUESTS_TABLE,
+        llm_gateway_token_requests_schema(),
+    )
+    .await?;
     ensure_nullable_utf8_column(&table, "frontend_page_url").await?;
     ensure_nullable_utf8_column(&table, "admin_note").await?;
     ensure_nullable_utf8_column(&table, "failure_reason").await?;
@@ -489,14 +484,10 @@ pub async fn ensure_token_requests_table(db: &Connection) -> Result<Table> {
 
 /// Ensure the account-contribution queue table exists.
 pub async fn ensure_account_contribution_requests_table(db: &Connection) -> Result<Table> {
-    let table = ensure_table(
+    let table = crate::storage::ensure_table(
         db,
         LLM_GATEWAY_ACCOUNT_CONTRIBUTION_REQUESTS_TABLE,
         llm_gateway_account_contribution_requests_schema(),
-        &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ],
     )
     .await?;
     ensure_nullable_utf8_column(&table, "account_id").await?;
@@ -518,14 +509,10 @@ pub async fn ensure_account_contribution_requests_table(db: &Connection) -> Resu
 
 /// Ensure the gpt2api-rs account-contribution queue table exists.
 pub async fn ensure_gpt2api_account_contribution_requests_table(db: &Connection) -> Result<Table> {
-    let table = ensure_table(
+    let table = crate::storage::ensure_table(
         db,
         GPT2API_ACCOUNT_CONTRIBUTION_REQUESTS_TABLE,
         gpt2api_account_contribution_requests_schema(),
-        &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ],
     )
     .await?;
     ensure_nullable_utf8_column(&table, "access_token").await?;
@@ -548,14 +535,10 @@ pub async fn ensure_gpt2api_account_contribution_requests_table(db: &Connection)
 
 /// Ensure the sponsor-request queue table exists.
 pub async fn ensure_sponsor_requests_table(db: &Connection) -> Result<Table> {
-    let table = ensure_table(
+    let table = crate::storage::ensure_table(
         db,
         LLM_GATEWAY_SPONSOR_REQUESTS_TABLE,
         llm_gateway_sponsor_requests_schema(),
-        &[
-            ("new_table_enable_stable_row_ids", "true"),
-            ("new_table_enable_v2_manifest_paths", "true"),
-        ],
     )
     .await?;
     ensure_nullable_utf8_column(&table, "display_name").await?;
@@ -572,33 +555,6 @@ pub async fn ensure_sponsor_requests_table(db: &Connection) -> Result<Table> {
     Ok(table)
 }
 
-async fn ensure_table(
-    db: &Connection,
-    table_name: &str,
-    schema: Arc<Schema>,
-    storage_options: &[(&str, &str)],
-) -> Result<Table> {
-    match db.open_table(table_name).execute().await {
-        Ok(table) => Ok(table),
-        Err(_) => {
-            let batch = RecordBatch::new_empty(schema.clone());
-            let batches = RecordBatchIterator::new(vec![Ok(batch)].into_iter(), schema.clone());
-            let mut builder =
-                db.create_table(table_name, Box::new(batches) as Box<dyn RecordBatchReader + Send>);
-            for &(key, value) in storage_options {
-                builder = builder.storage_option(key, value);
-            }
-            builder
-                .execute()
-                .await
-                .with_context(|| format!("failed to create table `{table_name}`"))?;
-            db.open_table(table_name)
-                .execute()
-                .await
-                .with_context(|| format!("failed to open table `{table_name}`"))
-        },
-    }
-}
 
 async fn ensure_scalar_index(table: &Table, column: &str) -> Result<()> {
     let indexes = table.list_indices().await.unwrap_or_default();
@@ -622,14 +578,13 @@ async fn ensure_nullable_utf8_column(table: &Table, column: &str) -> Result<()> 
     }
     tracing::info!(table = %table.name(), column, "Adding nullable UTF-8 column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::Utf8,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::Utf8,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -644,14 +599,13 @@ async fn ensure_nullable_i32_column(table: &Table, column: &str) -> Result<()> {
     }
     tracing::info!(table = %table.name(), column, "Adding nullable Int32 column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::Int32,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::Int32,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -666,14 +620,13 @@ async fn ensure_nullable_u32_column(table: &Table, column: &str) -> Result<()> {
     }
     tracing::info!(table = %table.name(), column, "Adding nullable UInt32 column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::UInt32,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::UInt32,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -688,14 +641,13 @@ async fn ensure_nullable_u64_column(table: &Table, column: &str) -> Result<()> {
     }
     tracing::info!(table = %table.name(), column, "Adding nullable UInt64 column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::UInt64,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::UInt64,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -710,14 +662,13 @@ async fn ensure_nullable_i64_column(table: &Table, column: &str) -> Result<()> {
     }
     tracing::info!(table = %table.name(), column, "Adding nullable Int64 column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::Int64,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::Int64,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -732,14 +683,13 @@ async fn ensure_nullable_f64_column(table: &Table, column: &str) -> Result<()> {
     }
     tracing::info!(table = %table.name(), column, "Adding nullable Float64 column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::Float64,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::Float64,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -754,14 +704,13 @@ async fn ensure_nullable_bool_column(table: &Table, column: &str) -> Result<()> 
     }
     tracing::info!(table = %table.name(), column, "Adding nullable Boolean column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::Boolean,
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::Boolean,
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
@@ -776,14 +725,13 @@ async fn ensure_nullable_ts_column(table: &Table, column: &str) -> Result<()> {
     }
     tracing::info!(table = %table.name(), column, "Adding nullable timestamp column to LLM gateway table");
     table
-        .add_columns(
-            NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
-                column,
-                DataType::Timestamp(TimeUnit::Millisecond, None),
-                true,
-            )]))),
-            None,
-        )
+        .add_columns()
+        .transform(NewColumnTransform::AllNulls(Arc::new(Schema::new(vec![Field::new(
+            column,
+            DataType::Timestamp(TimeUnit::Millisecond, None),
+            true,
+        )]))))
+        .execute()
         .await
         .with_context(|| format!("failed to add `{column}` to `{}`", table.name()))?;
     Ok(())
