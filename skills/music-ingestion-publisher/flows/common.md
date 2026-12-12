@@ -27,35 +27,48 @@ Checklist:
 
 ## Cover Image Update
 
-**Recommended**: use `--cover-url` during ingestion (one-step):
-```bash
-"$SF_CLI_PATH" write-music \
-  --db-path "$MUSIC_DB_PATH" \
-  --file /tmp/music/<file>.mp3 \
-  --cover-url "https://..." \
-  ... # other flags
-```
+Use `--cover-url "$cover"` in the same `write-music` command as the
+audio, title and source ID. See the complete [NetEase](netease.md) and
+[Bilibili](bilibili.md) examples. NetEase track details expose
+`.album.pic_url`. Bilibili video details use `.pic` and may require
+changing an HTTP scheme to HTTPS before writing.
 
-**Fallback** (post-write update, if cover URL was not available at ingest time):
+For an approved metadata correction, verify the song ID and cover URL,
+then update only the intended record and repeat the checks above.
 ```bash
 "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" \
   update-rows songs \
   --where "id='<song_id>'" \
   --set "cover_image='<cover_url>'"
 ```
-- Bilibili covers: API returns `http://` — **always convert to `https://`**
-  (Bilibili CDN supports https; http causes mixed-content blocking).
-- Netease covers: already `https://`.
-- Accepts full URL or filename (frontend constructs `/api/images/<filename>`).
 
 ## Lyrics (Cross-Source)
 
-Bilibili has no lyrics API. For Bilibili-sourced songs, fetch lyrics from
-Netease if the original `netease_track_id` is known:
+For a Bilibili or local recording, confirm the matching NetEase ID and
+version before attaching timed lyrics. Use an empty array when there is
+no matching track. `fetch` already does this work for NetEase audio.
+
 ```bash
-ncmdump-cli lyric <netease_track_id>
+set -eo pipefail
+lyric_args=()
+if [[ -n "${netease_track_id:-}" ]]; then
+  work_lyrics=$(mktemp -d /tmp/staticflow-lyrics.XXXXXXXX)
+  ncmdump-cli lyric "$netease_track_id" -o "$work_lyrics" --json > "$work_lyrics/paths.json"
+  lrc=$(jq -r '.lrc // empty' "$work_lyrics/paths.json")
+  tlyric=$(jq -r '.tlyric // empty' "$work_lyrics/paths.json")
+  if [[ -n "$lrc" ]]; then
+    test -s "$lrc"
+    lyric_args+=(--lyrics "$lrc")
+  fi
+  if [[ -n "$tlyric" ]]; then
+    test -s "$tlyric"
+    lyric_args+=(--lyrics-translation "$tlyric")
+  fi
+fi
 ```
-Split output at `--- Translation ---` into `.lrc` and `.tlyric.lrc` files.
+
+Pass `"${lyric_args[@]}"` to `write-music` in the same Bash session.
+A successful empty lyrics result does not require placeholder files.
 
 ## Vector Embedding Backfill
 
@@ -70,12 +83,15 @@ songs imported before vector support:
 
 | Error | Action |
 |-------|--------|
-| Netease 403/VIP/copyright | Switch to Bilibili Flow E; keep Netease for lyrics |
-| Bilibili cookie expired | `ncmdump-cli bili-login` (QR, lasts ~6 months) |
-| Netease cookie expired | `ncmdump-cli login <MUSIC_U>` |
+| NetEase unavailable or preview only | Use an authorized recording in Flow E and check the exact version for lyrics |
+| Bilibili login required | Have the user run `ncmdump-cli bili-login` interactively |
+| NetEase login required (exit 3) | Have the user run `ncmdump-cli login`. Verify with `ncmdump-cli status --json >/dev/null` |
+| NetEase additional verification (8821) | On macOS, use `ncmdump-cli login --web --refresh` interactively |
+| NetEase request restricted (-460) | Stop requests to the affected endpoint. A keyword album search may identify individual candidates |
+| Destination already exists | Check the existing output or select a new private directory |
 | Network timeout | Retry up to 3 times, 5s delay |
 | Duplicate ID | Skip unless user confirms overwrite |
-| Cover URL missing | Fetch from source API. Never leave empty |
+| Cover URL missing | Check `ncmdump-cli info "$id" --json` at `.album.pic_url` or Bilibili `bili-info` at `.pic` before writing |
 | Cover URL is http:// | Convert to https:// before writing |
 | M4A disguised as MP3 | `file <path>` to detect, ffmpeg to convert |
 | ffmpeg not found | Install before Bilibili downloads |

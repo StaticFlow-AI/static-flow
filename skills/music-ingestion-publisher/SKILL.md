@@ -19,7 +19,7 @@ Ingest music files into the StaticFlow Music LanceDB from multiple sources.
 
 When a Netease download fails with 403/VIP/copyright error, automatically
 switch to Bilibili: search `"<song_title> <artist>"`, download audio, but
-still use `ncmdump-cli lyric <netease_track_id>` for lyrics.
+still use `ncmdump-cli lyric <netease_track_id> -o <dir> --json` for lyrics.
 
 ## Flow Routing
 
@@ -35,8 +35,29 @@ still use `ncmdump-cli lyric <netease_track_id>` for lyrics.
 
 ## Preconditions
 
-1. **ncmdump-cli**: `./tools/ncmdump-rs/target/release/ncmdump-cli` or PATH.
-   Build: `cargo build -p ncmdump-cli --release` (from `./tools/ncmdump-rs/`)
+1. **ncmdump-cli**. Use the version pinned in `tools/ncmdump-rs`.
+   The examples below use Bash and `jq`. For a worker running without the
+   interactive shell's PATH, resolve the executable at the repository root.
+   ```bash
+   if [[ "$(uname -s)" == Darwin ]]; then
+     ncm_target="$HOME/static-flow-data/cargo-target/ncmdump-rs"
+   else
+     ncm_target="/mnt/wsl/data4tb/static-flow-data/cargo-target/ncmdump-rs"
+   fi
+   if [[ -x "$ncm_target/release/ncmdump-cli" ]]; then
+     export PATH="$ncm_target/release:$PATH"
+   elif [[ -x "$PWD/tools/ncmdump-rs/target/release/ncmdump-cli" ]]; then
+     export PATH="$PWD/tools/ncmdump-rs/target/release:$PATH"
+   fi
+   command -v ncmdump-cli
+   ncmdump-cli fetch --help
+   ```
+   If the command is missing or stale, rebuild the submodule in a separate
+   target directory after the disk and process checks in `AGENTS.md`.
+   Run the following from the repository root, then repeat the CLI checks.
+   ```bash
+   (cd tools/ncmdump-rs && CARGO_TARGET_DIR="$ncm_target" cargo build --locked -p ncmdump-cli --release --jobs 4)
+   ```
 2. **sf-cli**. Workers must set `SF_CLI_PATH` and `MUSIC_DB_PATH` from the
    exact `sf_cli_path` and `music_db_path` in their payload. Manual runs use
    the current checkout and the build and disk checks in `AGENTS.md`. Run
@@ -51,23 +72,32 @@ still use `ncmdump-cli lyric <netease_track_id>` for lyrics.
 3. **Music DB**. Verify the selected path before writing. The Mac uses
    `$HOME/static-flow-data/lancedb-music` and WSL uses
    `/mnt/wsl/data4tb/static-flow-data/lancedb-music`.
-4. **Netease login**: `ncmdump-cli me`
-5. **Bilibili login**: `ncmdump-cli bili-me` + `ffmpeg -version`
-
-### Session files
-- Netease: `~/.config/ncmdump/session.json` (`MUSIC_U` key)
-- Bilibili: `~/.config/ncmdump/bilibili_session.json` (`sessdata` etc.)
+4. **NetEase**. Check the account with `ncmdump-cli status --json >/dev/null`.
+   A worker must never open a login window, emit a QR code, log account
+   details or read session files. If authorization is required, report
+   that the user can run `ncmdump-cli login` interactively on the same host.
+5. **Bilibili**. Check `ncmdump-cli bili-me --json >/dev/null` and `ffmpeg -version`
+   when using Bilibili.
 
 ### CLI reference
-```
-# Netease
-search <kw>       Search tracks/albums/artists/playlists (--type, --limit)
-info <track_id>   Track details
-lyric <track_id>  LRC lyrics (original + translation)
-download <id>     Download track (--quality, --output)
-playlist <id>     Playlist details
-login / logout    Netease session management
-me                Current Netease user
+
+Put `--json` before or after a data command. Read stdout as JSON and check
+the exit code before using the result. Errors and progress go to stderr.
+Exit 1 means a service, file or execution error, 2 means an argument error
+and 3 means login or verification is required. See [common.md](flows/common.md).
+
+```text
+# NetEase
+status / me        Check the saved account without starting a login
+login / logout     Interactive account management only
+search <terms>     Find tracks, albums, artists or playlists (-t, -l, -p)
+info <song>        Track, artists, album, cover link and duration
+fetch <song>       Save audio, track.json and available lyrics (-o DIR, -q)
+lyric <song>       Use -o DIR to save separate original and translated files
+download <song>    Save audio alone (-q, -o)
+artist <id>        Page through the artist's albums
+album <id>         Album metadata and ordered tracks
+playlist <id>      Playlist metadata and available tracks
 
 # Bilibili
 bili-search <kw>     Search videos (--limit, --page)
@@ -78,7 +108,7 @@ bili-logout           Clear Bilibili session
 bili-me               Current Bilibili user
 
 # NCM
-dump <files>     Decrypt NCM → MP3/FLAC (-d, -r, -o, -m)
+dump <files>     Convert NCM to MP3/FLAC (-d, -r, -o), retaining the source
 ```
 
 ## Hard Rules
@@ -95,8 +125,9 @@ dump <files>     Decrypt NCM → MP3/FLAC (-d, -r, -o, -m)
 - **Cover image is MANDATORY** for online tracks. Must be `https://` URL.
   Use `--cover-url` to set it during ingestion (preferred over post-write update).
 - **Album metadata is MANDATORY** when available (Netease tracks).
-- **Lyrics**: always attempt `ncmdump-cli lyric <netease_track_id>` even
-  for Bilibili-sourced songs, as long as a Netease track_id is known.
+- **Lyrics**. `fetch` requests lyrics automatically. For other sources
+  with a known NetEase track ID, use the [cross-source procedure](flows/common.md#lyrics-cross-source).
+  Only pass paths that were actually returned.
 - All songs must have `searchable_text` populated (auto by sf-cli).
 - Verify record after write (see `common.md`).
 - Bilibili downloads require ffmpeg in PATH.

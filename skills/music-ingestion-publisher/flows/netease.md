@@ -1,105 +1,135 @@
-# Netease Cloud Music Flows
+# NetEase Cloud Music
 
-Primary source for music ingestion. If download fails with 403/VIP/copyright
-error, fall back to Bilibili (see `bilibili.md`) while still using Netease
-for lyrics and metadata.
+Use the [matched binaries and database](../SKILL.md#preconditions) in one
+Bash session. The CLI reads the local login and handles all NetEase requests.
+Keep credentials out of commands, logs and result files. Only ingest content
+the user is authorized to use.
 
-## Flow A: Online Search & Download
+## Flow A — One song
 
-1. **Search**: `ncmdump-cli search "<keyword>" --type track --limit 10`
+### Select a recording
 
-2. **Track info**: `ncmdump-cli info <track_id>`
-   - Note: does NOT print cover URL (see step 5).
-
-3. **Download audio**:
-   ```bash
-   ncmdump-cli download <track_id> --quality exhigh \
-     --output /tmp/music/<track_id>.mp3
-   ```
-   If download fails (VIP/copyright) → switch to Bilibili Flow E.
-
-4. **Lyrics**:
-   ```bash
-   ncmdump-cli lyric <track_id> > /tmp/music/<track_id>_raw.txt
-   ```
-   Split at `--- Translation ---`:
-   ```python
-   content = open('/tmp/music/<track_id>_raw.txt').read()
-   parts = content.split('--- Translation ---')
-   lrc = parts[0].strip()
-   tlyric = parts[1].strip() if len(parts) > 1 else ''
-   if lrc:
-       open('/tmp/music/<track_id>.lrc', 'w').write(lrc)
-   if tlyric:
-       open('/tmp/music/<track_id>.tlyric.lrc', 'w').write(tlyric)
-   ```
-
-5. **Fetch cover URL + album info** (batch):
-   ```bash
-   MUSIC_U=$(python3 -c "import json; print(json.load(open(\
-     '/home/ts_user/.config/ncmdump/session.json'))['MUSIC_U'])")
-   C_PARAM=$(echo "<id1>,<id2>,..." | tr ',' '\n' | \
-     while read id; do echo "{\"id\":$id,\"v\":0}"; done | paste -sd',' -)
-   curl -s "https://music.163.com/api/v3/song/detail" \
-     -X POST -H "Cookie: MUSIC_U=$MUSIC_U" \
-     -H "Referer: https://music.163.com/" \
-     -d "c=[$C_PARAM]" | python3 -c "
-   import json, sys
-   for s in json.load(sys.stdin).get('songs', []):
-       al = s.get('al', {})
-       print(f'{s[\"id\"]}|{al.get(\"picUrl\",\"\")}|{al.get(\"name\",\"\")}|{al.get(\"id\",\"\")}')
-   "
-   ```
-
-6. **Ingest** (with cover URL from step 5):
-   ```bash
-   "$SF_CLI_PATH" write-music \
-     --db-path "$MUSIC_DB_PATH" \
-     --file /tmp/music/<track_id>.mp3 \
-     --id "netease-<track_id>" \
-     --title "<title>" --artist "<artist>" \
-     --album "<album>" --album-id "<album_id>" \
-     --cover-url "<cover_url_from_step5>" \
-     --lyrics /tmp/music/<track_id>.lrc \
-     --lyrics-translation /tmp/music/<track_id>.tlyric.lrc \
-     --source netease --source-id "<track_id>"
-   ```
-
-7. **Verify** (see `common.md`).
-   If cover was not available at ingest, update it separately (see `common.md`).
-
-## Flow D: Bulk Album Ingestion
-
-`ncmdump-cli` has **no** `artist` subcommand — use Netease HTTP API.
-
-### Step 1: Find artist
 ```bash
-ncmdump-cli search "<artist>" --type artist --limit 10
+set -eo pipefail
+ncmdump-cli search "$keyword" -t track -l 10 -p 1 --json |
+  jq -r '.tracks[] | [.id, .name, (.artists | map(.name) | join(", ")), .album.name, .duration_ms] | @tsv'
 ```
 
-### Step 2: List albums
+Match title, artist, version and duration. The search response may omit
+artwork. `ncmdump-cli info "$song" --json` includes the album's cover link
+when available. A song may be a numeric ID, `netease-<ID>` or a quoted
+NetEase song URL. Use the resolved numeric ID below.
+
+### Check the destination before any download
+
+Set `id` to the selected track ID. Check the exact business ID in the
+worker's database, including for large catalogs.
+
 ```bash
-curl -s "https://music.163.com/api/artist/albums/<artist_id>?limit=50" \
-  -H "Cookie: MUSIC_U=$MUSIC_U" -H "Referer: https://music.163.com/" \
-  | python3 -c "
-import json, sys
-for a in json.load(sys.stdin).get('hotAlbums', []):
-    print(f'[{a[\"id\"]}] {a[\"name\"]} - {a.get(\"size\",0)} tracks')
-"
+set -eo pipefail
+: "${SF_CLI_PATH:?}" "${MUSIC_DB_PATH:?}" "${id:?}"
+[[ "$id" =~ ^[1-9][0-9]*$ ]] || exit 2
+"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" count-rows songs \
+  --where "id='netease-$id'"
 ```
 
-### Step 3: Album tracks
+Continue only after confirming zero matching rows. A failed check must
+stop the import. Report an existing match and skip it unless the user has
+explicitly requested a metadata update. The writer preserves existing audio.
+
+### Prepare audio, metadata and lyrics together
+
 ```bash
-curl -s "https://music.163.com/api/v1/album/<album_id>" \
-  -H "Cookie: MUSIC_U=$MUSIC_U" -H "Referer: https://music.163.com/" \
-  | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-for s in data.get('songs', []):
-    print(f'  {s[\"id\"]}|{s[\"name\"]}')
-"
+set -eo pipefail
+work=$(mktemp -d /tmp/staticflow-netease.XXXXXXXX)
+manifest="$work/result.json"
+ncmdump-cli fetch "$id" -q exhigh -o "$work" --json > "$manifest"
 ```
 
-### Step 4: Check existing, then bulk ingest
-Skip songs already in DB. For each new track, follow Flow A steps 3-7.
-If any track fails download (copyright), collect it for Bilibili Flow F.
+`fetch` creates `$work/$id/` once the transfer succeeds. Its JSON contains
+`track`, `metadata` (path to `track.json`), `audio`, `format`, `bytes`,
+`lyrics` and `translation`. The last two paths may be `null`. If the service
+only offers a preview or refuses a download, follow [common.md](common.md).
+An authentication or network error is a separate issue. Keep the original
+recording selection for any later retry.
+
+### Validate and write
+
+Use the paths in the JSON. The writer accepts MP3 and FLAC. If the service
+returned a different format, stop and report the actual format. Never rename
+an audio extension to simulate a conversion.
+
+```bash
+set -eo pipefail
+jq -e --arg id "$id" '
+  (.track.id | tostring) == $id and
+  (.track.name | length) > 0 and
+  (.track.artists | length) > 0 and
+  all(.track.artists[]; (.name | length) > 0) and
+  (.track.album.name | length) > 0 and .track.album.id > 0 and
+  (.track.album.pic_url | test("^https://[^/?#[:space:]]+([/?#]|$)")) and
+  (.format == "mp3" or .format == "flac") and .bytes > 0
+' "$manifest" >/dev/null
+audio=$(jq -er '.audio' "$manifest")
+metadata=$(jq -er '.metadata' "$manifest")
+test -s "$audio" && test -s "$metadata" || exit 1
+test "$(wc -c < "$audio" | tr -d '[:space:]')" = "$(jq -er '.bytes' "$manifest")"
+title=$(jq -er '.track.name' "$manifest")
+artist=$(jq -er '.track.artists | map(.name) | join(", ")' "$manifest")
+album=$(jq -er '.track.album.name' "$manifest")
+album_id=$(jq -er '.track.album.id' "$manifest")
+cover=$(jq -er '.track.album.pic_url' "$manifest")
+lyrics=$(jq -r '.lyrics // empty' "$manifest")
+translation=$(jq -r '.translation // empty' "$manifest")
+lyric_args=()
+if [[ -n "$lyrics" ]]; then
+  test -s "$lyrics"
+  lyric_args+=(--lyrics "$lyrics")
+fi
+if [[ -n "$translation" ]]; then
+  test -s "$translation"
+  lyric_args+=(--lyrics-translation "$translation")
+fi
+
+"$SF_CLI_PATH" write-music --db-path "$MUSIC_DB_PATH" \
+  --file "$audio" --id "netease-$id" \
+  --title="$title" --artist="$artist" --album="$album" --album-id "$album_id" \
+  --cover-url "$cover" --source netease --source-id "$id" "${lyric_args[@]}"
+```
+
+### Verify the record and audio
+
+```bash
+"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" query-rows songs \
+  --where "id='netease-$id'" \
+  --columns id,title,artist,album,album_id,cover_image,format,duration_ms,source,source_id
+"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" verify-audio --ids "netease-$id"
+```
+
+Compare the row with the manifest, confirm the audio check passed and
+follow the [output contract](common.md#output-contract). Report the stable
+business ID `netease-<ID>` in the worker result.
+
+## Flow D — Artist or album
+
+```bash
+set -eo pipefail
+ncmdump-cli search "$artist_name" -t artist -l 10 --json
+ncmdump-cli artist "$artist_id" -p 1 -l 20 --json
+```
+
+Check `.artist.id` and `.albums`. Request another page when `.more` is true.
+If the service restricts the catalog with `-460`, stop paging. Use
+`ncmdump-cli search "$artist_name" -t album --json` for individual album
+candidates. A keyword search may include other artists or compilations and
+cannot establish that a discography is complete.
+
+```bash
+ncmdump-cli album "$album_id" --json |
+  jq '{album, artists, tracks: [.tracks[] | {id, name, artists, duration_ms}]}'
+```
+
+Verify artist IDs and the requested edition, then follow Flow A for each
+selected track. Check each ID individually and keep per-song results.
+For a playlist, compare `.tracks | length` with `.track_count` before
+reporting completeness. Report missing or unavailable recordings explicitly.
