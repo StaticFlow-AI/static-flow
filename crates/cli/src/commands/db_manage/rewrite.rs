@@ -8,21 +8,23 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Result};
-use arrow_array::{Array, RecordBatch, StructArray, UInt64Array};
-use arrow_schema::{DataType, Schema, SchemaRef};
 use futures::{stream::BoxStream, StreamExt, TryStreamExt};
-use lance::{dataset::BlobV2BatchRewritePlan, io::RecordBatchStream};
-use lancedb::{
-    arrow::{SendableRecordBatchStream, SimpleRecordBatchStream},
-    index::{Index, IndexType},
-    Connection, Table,
+use static_flow_lance::{
+    arrow_array::{self, Array, RecordBatch, StructArray, UInt64Array},
+    arrow_schema::{DataType, Schema, SchemaRef},
+    lance::{dataset::BlobV2BatchRewritePlan, io::RecordBatchStream},
+    lancedb::{
+        self,
+        arrow::{SendableRecordBatchStream, SimpleRecordBatchStream},
+        index::{Index, IndexType},
+        Connection, Table,
+    },
+    storage::{self, table_uses_stable_row_ids},
 };
-use static_flow_store::storage;
 
 use super::{
     align_batch_to_schema, ensure_policy_indexes, managed_table_target_schema, open_table,
-    schema_requires_blob_v2_storage, table_policy, table_uses_stable_row_ids,
-    validate_table_layout,
+    schema_requires_blob_v2_storage, table_policy, validate_table_layout,
 };
 use crate::db::{connect_db, has_fts_index, has_scalar_index, has_vector_index};
 
@@ -453,7 +455,9 @@ async fn vector_metric(table: &Table, name: &str) -> Result<lancedb::DistanceTyp
 /// Rebuild existing indexes under their current names (including tables outside
 /// the StaticFlow policy), then add any missing application indexes.
 pub(super) async fn build_indexes(source: &Table, target: &Table) -> Result<()> {
-    use lancedb::index::vector::{IvfFlatIndexBuilder, IvfPqIndexBuilder, IvfSqIndexBuilder};
+    use static_flow_lance::lancedb::index::vector::{
+        IvfFlatIndexBuilder, IvfPqIndexBuilder, IvfSqIndexBuilder,
+    };
     let mut seen = BTreeSet::new();
     for old in source.list_indices().await? {
         if !seen.insert(old.name.clone()) {
@@ -630,8 +634,10 @@ pub async fn rewrite_storage(
 
 #[cfg(test)]
 mod tests {
-    use arrow_array::{BinaryArray, Int32Array, StringArray};
-    use arrow_schema::Field;
+    use static_flow_lance::{
+        arrow_array::{BinaryArray, Int32Array, StringArray},
+        arrow_schema::Field,
+    };
     use static_flow_store::{lancedb_api::StaticFlowDataStore, optimize::compact_table};
     use tempfile::tempdir;
 
@@ -714,7 +720,7 @@ mod tests {
 
     #[tokio::test]
     async fn rewrite_preserves_vector_index_name_and_distance_metric() -> Result<()> {
-        use lancedb::{index::vector::IvfFlatIndexBuilder, DistanceType};
+        use static_flow_lance::lancedb::{index::vector::IvfFlatIndexBuilder, DistanceType};
         let tmp = tempdir()?;
         let src = tmp.path().join("source");
         let dst = tmp.path().join("dest");
@@ -790,7 +796,7 @@ mod tests {
     }
 
     async fn row_ids(table: &Table) -> Result<BTreeMap<String, u64>> {
-        use lancedb::query::{ExecutableQuery, QueryBase, Select};
+        use static_flow_lance::lancedb::query::{ExecutableQuery, QueryBase, Select};
         let mut result = BTreeMap::new();
         let mut stream = table
             .query()

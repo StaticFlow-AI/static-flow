@@ -5,25 +5,28 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use arrow_array::{
-    builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
-    Array, ArrayRef, BinaryArray, FixedSizeListArray, Float32Array, Int32Array, ListArray,
-    RecordBatch, StringArray, TimestampMillisecondArray,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::{Duration as ChronoDuration, FixedOffset, NaiveDate, Utc};
 use futures::TryStreamExt;
-use lancedb::{
-    connect,
-    index::scalar::FullTextSearchQuery,
-    query::{ExecutableQuery, QueryBase, Select},
-    Connection, Table,
-};
 use serde::{Deserialize, Serialize};
 pub use static_flow_embedding::warmup_default_text_models;
 use static_flow_embedding::{
     detect_language, embed_text_with_language, embed_text_with_model, embed_texts_with_language,
     TextEmbeddingLanguage, TextEmbeddingModel,
+};
+use static_flow_lance::{
+    arrow_array::{
+        self,
+        builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
+        Array, ArrayRef, BinaryArray, FixedSizeListArray, Float32Array, Int32Array, ListArray,
+        RecordBatch, StringArray, TimestampMillisecondArray,
+    },
+    arrow_schema::{DataType, Field, Schema, TimeUnit},
+    lancedb::{
+        self, connect,
+        index::scalar::FullTextSearchQuery,
+        query::{ExecutableQuery, QueryBase, Select},
+        Connection, Table,
+    },
 };
 use static_flow_shared::{
     normalize_taxonomy_key, Article, ArticleKind, ArticleListItem, LocalizedText,
@@ -31,12 +34,12 @@ use static_flow_shared::{
 use tokio::sync::RwLock;
 
 use crate::{
-    lance_schema_encoding::low_cardinality_utf8_field,
     optimize::{
         acquire_table_access_file_lock, check_opened_table_and_compact, compact_table,
         local_table_access_lock_path, prune_table_versions, scan_and_compact_tables, CompactAction,
         CompactConfig, CompactResult, TableAccessFileGuard, TableAccessMode,
     },
+    storage::low_cardinality_utf8_field,
 };
 
 /// Default result cap applied when `search_articles` or `semantic_search` is
@@ -3324,18 +3327,6 @@ fn open_failed_compact_result(table: &str, err: anyhow::Error) -> CompactResult 
     }
 }
 
-#[cfg(test)]
-async fn table_uses_stable_row_ids(table: &Table) -> Result<bool> {
-    let ds_wrapper = table
-        .dataset()
-        .ok_or_else(|| anyhow::anyhow!("table `{}` has no native dataset", table.name()))?;
-    let dataset = ds_wrapper
-        .get()
-        .await
-        .with_context(|| format!("failed to load dataset for `{}`", table.name()))?;
-    Ok(dataset.manifest().uses_stable_row_ids())
-}
-
 fn extract_highlight(text: &str, keyword: &str) -> String {
     const CONTEXT_CHARS: usize = 40;
     const FALLBACK_EXCERPT_CHARS: usize = 100;
@@ -3942,6 +3933,7 @@ mod tests {
     };
 
     use anyhow::Result;
+    use static_flow_lance::storage::table_uses_stable_row_ids;
     use tokio::sync::Barrier;
 
     use super::{
@@ -3949,9 +3941,9 @@ mod tests {
         cosine_similarity, extract_highlight, extract_semantic_highlight,
         find_case_insensitive_match_range, is_pure_english_query, lookup_cached_index_diagnostic,
         plan_batched_semantic_highlights, select_best_semantic_highlight, semantic_query_tokens,
-        split_text_by_sentence_or_size, store_cached_index_diagnostic, table_uses_stable_row_ids,
-        vector_column_for_language, CompactAction, IndexDiagnostic, IndexDiagnosticCacheKey,
-        NewApiBehaviorEventInput, SearchArticleRow, StaticFlowDataStore, TextEmbeddingLanguage,
+        split_text_by_sentence_or_size, store_cached_index_diagnostic, vector_column_for_language,
+        CompactAction, IndexDiagnostic, IndexDiagnosticCacheKey, NewApiBehaviorEventInput,
+        SearchArticleRow, StaticFlowDataStore, TextEmbeddingLanguage,
         CONTENT_COMPACTION_TABLE_NAMES, CONTENT_TABLE_NAMES, DEFAULT_SEARCH_LIMIT,
         ENHANCED_HIGHLIGHT_MAX_CANDIDATES, ENHANCED_HIGHLIGHT_MAX_DEEP_ROWS,
         INDEX_DIAGNOSTIC_CACHE_TTL,

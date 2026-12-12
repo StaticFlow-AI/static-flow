@@ -1,13 +1,14 @@
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, OriginalUri, Request, State},
-    handler::Handler,
+    extract::{OriginalUri, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, patch, post, put},
+    routing::{any, get, patch, post},
     Router,
 };
+#[cfg(feature = "local-media")]
+use axum::{extract::DefaultBodyLimit, handler::Handler, routing::put};
 use tower_http::{
     compression::{
         predicate::{DefaultPredicate, NotForContentType, Predicate},

@@ -34,10 +34,44 @@ source scripts/lib_staticflow_paths.sh
 printf '%s\n' "$CARGO_TARGET_DIR"
 ```
 
-Use a freshly built `$CARGO_TARGET_DIR/{release,debug}/sf-cli` for storage
-work. Rebuild when the checkout is newer. Never use a stale `bin/sf-cli`
-snapshot for writes. Follow [storage invariants](operations.md) and verify
-records after publishing.
+## Shared host builds
+
+After the resource checks above, use the [host builder](../scripts/build_host.sh).
+It runs the pinned Cargo with `--locked` and four jobs by default. Set
+`CARGO_BUILD_JOBS` to change the job count. The Mac guard stops its own build
+below 34 GiB of free space to leave room for linking and other writers.
+
+| Command | Output under `$CARGO_TARGET_DIR` |
+| --- | --- |
+| `scripts/build_host.sh libs` | Prebuild the storage and CLI libraries without linking a binary |
+| `scripts/build_host.sh cli` | `debug/sf-cli` |
+| `scripts/build_host.sh backend` | `debug/static-flow-backend` |
+| `scripts/build_host.sh both --release` | Both binaries in `release-backend/` |
+
+Prewarming is optional. Append `--release` to any mode for the same optimized
+host profile. The Makefile export targets use it too. Rebuild a current CLI
+before storage writes. Avoid stale `bin/sf-cli` snapshots. Follow the
+[storage invariants](operations.md) and verify records after publishing.
+
+Cargo [unifies features](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
+across the selected packages. Each command selects `static-flow-lance`,
+`sf-cli` and `static-flow-backend`, then limits the output with `--lib` or
+`--bin`. Separate `cargo build -p` calls can resolve different dependency
+features. Keep the same target directory, toolchain, target, profile and
+flags. Tests, Clippy and release builds can need their own artifacts.
+Changing engine source or enabled features also requires recompilation.
+The library and its dependencies are cached by Cargo as a set of Rust
+libraries. Keep the build directory intact. Development builds retain
+incremental compilation for workspace code. External packages, including
+vendored path dependencies, reuse their compiled libraries without saving
+per-function incremental state. Avoid `make clean` between edits. If a
+single binary needs a clean rebuild, limit `cargo clean -p` to its package.
+
+Run `python3 -B scripts/check_host_reuse.py` to build CLI, backend and CLI
+in sequence. The check requires identical artifact paths and
+[`fresh` Cargo events](https://doc.rust-lang.org/cargo/reference/external-tools.html#artifact-messages)
+for the storage library, Lance, LanceDB, Arrow and DataFusion after each
+switch. Append `--release` to check the optimized profile separately.
 
 ## Exact formatting
 
@@ -71,13 +105,14 @@ CI applies the same selection using `scripts/ci_changes.py`.
 ## Verification
 
 Use `-p <package>` for affected packages and include callers in tests. For
-shared changes run the full plan, one command at a time.
+shared changes run the full plan, one command at a time. The Makefile uses
+the pinned Cargo, four jobs by default and the Mac free-space guard.
 
 ```bash
 python3 -B scripts/ci_affected.py self-test
-cargo clippy --locked --no-deps --workspace --exclude static-flow-frontend --all-targets --jobs 4 -- -D warnings
-cargo clippy --locked --no-deps -p static-flow-frontend --target wasm32-unknown-unknown --jobs 4 -- -D warnings
-cargo test --locked --workspace --jobs 4
+python3 -B scripts/test_host_build.py
+make lint
+make test
 ```
 
 For CLI flows, run `./scripts/test_cli_e2e.sh` against temporary data. For the
@@ -92,6 +127,13 @@ unavailable history trigger full coverage. Direct dependencies compile as
 needed. Other repositories keep their own lint and test policies. A pure
 documentation or optional gitlink update skips compilation. Superseded PR
 runs are cancelled and only the default branch saves caches.
+
+The hosted test job uses [sccache](https://github.com/mozilla/sccache/blob/v0.21.0/docs/GHA.md)
+for the Lance and LanceDB source checkouts and `static-flow-lance`. This
+avoids recompiling unchanged sources solely because a fresh checkout
+changed their timestamps. The [compiler wrapper](../scripts/ci_lance_cache.sh)
+passes other crates directly to rustc. Clippy and local builds need no
+sccache installation. The action reports cache hits in the job summary.
 
 Inspect a committed range with
 `BASE_SHA=HEAD^ HEAD_SHA=HEAD python3 -B scripts/ci_affected.py detect`.

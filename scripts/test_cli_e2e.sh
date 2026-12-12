@@ -28,11 +28,11 @@ PROFILE="${BUILD_PROFILE:-debug}"
 if [[ -z "${CLI_BIN:-}" ]]; then
     if [[ "$PROFILE" == "release" ]]; then
         step "Building sf-cli (release)"
-        cargo build --locked --release -p sf-cli --jobs 4
-        CLI_BIN="$CARGO_TARGET_DIR/release/sf-cli"
+        scripts/build_host.sh cli --release
+        CLI_BIN="$CARGO_TARGET_DIR/release-backend/sf-cli"
     else
         step "Building sf-cli (debug)"
-        cargo build --locked -p sf-cli --jobs 4
+        scripts/build_host.sh cli
         CLI_BIN="$CARGO_TARGET_DIR/debug/sf-cli"
     fi
 fi

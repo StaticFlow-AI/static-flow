@@ -39,6 +39,7 @@ jobs:
       test_crates: ${{ steps.detect.outputs.test_crates }}
       clippy_crates: ${{ steps.detect.outputs.clippy_crates }}
       disk_heavy: ${{ steps.detect.outputs.disk_heavy }}
+      cache_lance: ${{ steps.detect.outputs.cache_lance }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,6 +58,7 @@ jobs:
           do
             bash -n "$file"
           done
+          python3 -B scripts/test_host_build.py
           python3 -B scripts/test_llm_access_api_preserve_env.py
       - name: Detect affected crates
         id: detect
@@ -98,6 +100,11 @@ jobs:
         with:
           key: ${{ matrix.check }}
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Cache the embedded engine by source content
+        if: matrix.check == 'test' && needs.changes.outputs.cache_lance == 'true'
+        uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
       - name: Run Clippy on first-party crates
         if: matrix.check == 'clippy'
         env:
@@ -109,4 +116,12 @@ jobs:
         env:
           MODE: ${{ needs.changes.outputs.mode }}
           CRATES: ${{ needs.changes.outputs.test_crates }}
+          RUSTC_WRAPPER: ${{ needs.changes.outputs.cache_lance == 'true' && format('{0}/scripts/ci_lance_cache.sh', github.workspace) || '' }}
+          SCCACHE_GHA_ENABLED: "true"
+          # Keep stats through the remaining application compilation and linking.
+          SCCACHE_IDLE_TIMEOUT: "4500"
+          SCCACHE_GHA_RW_MODE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'READ_WRITE' || 'READ_ONLY' }}
         run: python3 -B scripts/ci_affected.py run-test
+      - name: Report embedded engine compiler cache
+        if: matrix.check == 'test' && needs.changes.outputs.cache_lance == 'true'
+        run: '"$SCCACHE_PATH" --show-stats'

@@ -48,11 +48,9 @@ If only `id` is provided, read source markdown from LanceDB `articles.content`.
 ## Resolve CLI and Query Source Article
 Reuse the same query path as `staticflow-cli-publisher` only when source is not already in context.
 
-1. Resolve CLI binary in this order:
-   - `./target/release/sf-cli`
-   - `./target/debug/sf-cli`
-   - `sf-cli` from `PATH`
-2. If the checkout is newer than the chosen binary, rebuild before use.
+1. Follow [shared host builds](../../docs/development.md#shared-host-builds).
+   Use `$CARGO_TARGET_DIR/release-backend/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
+2. If missing or stale, rebuild with `scripts/build_host.sh cli --release` before use.
 3. Do not prefer legacy `./bin/sf-cli` snapshots for storage-format-sensitive writes.
 4. Verify CLI availability:
    - `<cli> --help`

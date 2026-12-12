@@ -1,18 +1,21 @@
 use std::{collections::HashSet, path::Path, sync::Arc};
 
 use anyhow::{Context, Result};
-use arrow_array::{new_null_array, Array, ArrayRef, RecordBatch, StringArray};
-use arrow_schema::Schema;
 use futures::TryStreamExt;
-use lance::dataset::ColumnAlteration;
-use lancedb::{
-    connect,
-    index::{Index, IndexConfig, IndexType},
-    query::{ExecutableQuery, QueryBase, Select},
-    table::{NewColumnTransform, OptimizeAction, OptimizeOptions},
-    Connection, Table,
-};
 use rand::{rngs::OsRng, Rng};
+use static_flow_lance::{
+    arrow_array::{new_null_array, Array, ArrayRef, RecordBatch, StringArray},
+    arrow_schema::Schema,
+    lance::dataset::ColumnAlteration,
+    lancedb::{
+        connect,
+        index::{Index, IndexConfig, IndexType},
+        query::{ExecutableQuery, QueryBase, Select},
+        table::{NewColumnTransform, OptimizeAction, OptimizeOptions},
+        Connection, Table,
+    },
+    storage,
+};
 
 use crate::schema::{
     build_article_batch, build_image_batch, build_taxonomy_batch, ArticleRecord, ImageRecord,
@@ -32,7 +35,7 @@ pub async fn connect_db(db_path: &Path) -> Result<Connection> {
 }
 
 pub async fn ensure_table(db: &Connection, name: &str, schema: Arc<Schema>) -> Result<Table> {
-    let table = static_flow_store::storage::ensure_table(db, name, schema.clone()).await?;
+    let table = storage::ensure_table(db, name, schema.clone()).await?;
     ensure_table_columns(&table, schema.as_ref()).await?;
     Ok(table)
 }
@@ -193,7 +196,7 @@ pub async fn upsert_images(table: &Table, records: &[ImageRecord]) -> Result<()>
         return Ok(());
     }
 
-    static_flow_store::storage::require_managed_blob(table, "data").await?;
+    storage::require_managed_blob(table, "data").await?;
     // Keep the first occurrence of each business key across the entire write.
     // Bound each merge by both row count and original payload bytes.
     let mut seen = HashSet::new();

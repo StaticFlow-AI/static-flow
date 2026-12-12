@@ -6,7 +6,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{Context, Result};
-use arrow_array::{
+use static_flow_lance::arrow_array::{
     builder::{
         BooleanBuilder, Float64Builder, Int32Builder, Int64Builder, StringBuilder,
         TimestampMillisecondBuilder, UInt32Builder, UInt64Builder,

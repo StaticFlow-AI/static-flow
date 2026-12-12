@@ -136,7 +136,7 @@ resolve_backend_bin() {
   if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
     echo "$CARGO_TARGET_DIR/debug/static-flow-backend"; return
   fi
-  fail "Backend binary not found. Run with --build or: cargo build --profile release-backend -p static-flow-backend"
+  fail "Backend binary not found. Run with --build or: scripts/build_host.sh backend --release"
 }
 
 build_backend_bin() {

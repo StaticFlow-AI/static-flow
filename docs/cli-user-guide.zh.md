@@ -23,10 +23,14 @@ ROOT_DIR="$PWD"
 source scripts/lib_staticflow_paths.sh
 mkdir -p "$CARGO_TARGET_DIR"
 df -h "$CARGO_TARGET_DIR"
-cargo build --locked --release -p sf-cli --jobs 4
-export PATH="$CARGO_TARGET_DIR/release:$PATH"
+scripts/build_host.sh cli --release
+export PATH="$CARGO_TARGET_DIR/release-backend:$PATH"
 sf-cli --help
 ```
+
+开发时去掉 `--release`，运行 `"$CARGO_TARGET_DIR/debug/sf-cli"`。切换到后端时使用
+`scripts/build_host.sh backend`，保持相同的编译模式，或用 `both` 一次构建两者。
+详见[共享编译产物](development.md#shared-host-builds)。
 
 写入前确认 CLI 与后端来自同一版本。升级存储后停用旧的二进制快照。
 
@@ -760,8 +764,8 @@ else
 fi
 export CARGO_TARGET_DIR="$root/cargo-target/static_flow"
 df -h "$root"
-cargo build --locked --release -p sf-cli --jobs 4
-cli="$CARGO_TARGET_DIR/release/sf-cli"
+scripts/build_host.sh cli --release
+cli="$CARGO_TARGET_DIR/release-backend/sf-cli"
 mkdir -p "$root/generations"
 next=$(mktemp -d "$root/generations/lance.XXXXXX")
 for db in lancedb lancedb-comments lancedb-music; do

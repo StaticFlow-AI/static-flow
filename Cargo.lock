@@ -7330,16 +7330,11 @@ name = "sf-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "arrow",
- "arrow-array",
- "arrow-schema",
  "chrono",
  "clap",
  "futures",
  "gray_matter",
  "image",
- "lance",
- "lancedb",
  "lofty",
  "rand 0.8.5",
  "regex",
@@ -7348,6 +7343,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "static-flow-embedding",
+ "static-flow-lance",
  "static-flow-shared",
  "static-flow-store",
  "tempfile",
@@ -7719,6 +7715,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "static-flow-lance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow",
+ "arrow-array",
+ "arrow-schema",
+ "futures",
+ "lance",
+ "lance-file",
+ "lance-table",
+ "lancedb",
+]
+
+[[package]]
 name = "static-flow-media"
 version = "0.1.0"
 dependencies = [
@@ -7775,20 +7786,15 @@ name = "static-flow-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "arrow-array",
- "arrow-schema",
  "bytes",
  "chrono",
  "fs2",
  "futures",
- "lance",
- "lance-file",
- "lance-table",
- "lancedb",
  "rand 0.8.5",
  "serde",
  "serde_json",
  "static-flow-embedding",
+ "static-flow-lance",
  "static-flow-shared",
  "tokio",
  "tracing",

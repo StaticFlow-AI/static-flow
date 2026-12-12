@@ -1,9 +1,8 @@
 //! LanceDB storage layer for StaticFlow content, comments, music, and the
 //! legacy LLM gateway tables.
 //!
-//! Everything here is host-only: this crate owns the vendored lance/lancedb
-//! dependency tree, so wasm consumers (the frontend) depend on
-//! `static-flow-shared` for plain types and never compile this crate.
+//! Host stores use `static-flow-lance` for embedded storage. WASM consumers
+//! use `static-flow-shared` for plain types.
 
 /// Comment moderation storage models and persistence helpers.
 #[allow(
@@ -68,9 +67,7 @@ pub mod llm_gateway_store;
 )]
 pub mod optimize;
 
-mod lance_schema_encoding;
-
-pub mod storage;
+pub use static_flow_lance::storage;
 
 /// Maintenance routines for rebuilding image embedding vectors.
 #[allow(

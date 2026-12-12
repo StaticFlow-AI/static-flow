@@ -21,7 +21,8 @@ Crate-set rationale:
     members that transitively depend on a changed lock entry are seeded.
   * detect also emits disk_heavy=true|false: whether the test set pulls in a
     vendored deps/ tree (lance/datafusion etc.), so the workflow knows when
-    to free runner disk before building.
+    to free runner disk before building. cache_lance selects the compiler
+    cache only for tests whose dependencies include the storage engine.
 
 Env:
   BASE_SHA, HEAD_SHA   PR base/head (or push before/after); used by `detect`.
@@ -39,6 +40,7 @@ from ci_changes import changed_files, member_dependencies
 
 REPO = Path(__file__).resolve().parent.parent
 FRONTEND = "static-flow-frontend"
+STORAGE = "static-flow-lance"
 ROOT_MANIFEST = "Cargo.toml"
 
 # Shared build inputs, CI configuration and the five public path dependencies
@@ -47,6 +49,7 @@ ROOT_MANIFEST = "Cargo.toml"
 CROSS_EXACT = {
     ".github/workflows/ci.yml", "scripts/ci_changes.py", "scripts/ci_affected.py",
     "scripts/ci_rust_toolchain_channel.sh", "scripts/init_public_build_submodules.sh",
+    "scripts/ci_lance_cache.sh",
     "rustfmt.toml", "rustfmt-toolchain", "clippy.toml", ".clippy.toml",
 }
 PUBLIC_BUILD_DEPS = (
@@ -261,20 +264,21 @@ def dependents_closure(seeds, deps):
     return affected
 
 
-def emit(mode, test_crates, clippy_crates, disk_heavy):
+def emit(mode, test_crates, clippy_crates, disk_heavy, *, cache_lance=False):
     test_s = " ".join(sorted(test_crates))
     clippy_s = " ".join(sorted(clippy_crates))
     heavy_s = "true" if disk_heavy else "false"
+    cache_s = "true" if mode == "all" or cache_lance else "false"
     print(f"[detect] mode={mode}")
     print(f"[detect] test_crates=[{test_s}]")
     print(f"[detect] clippy_crates=[{clippy_s}]")
-    print(f"[detect] disk_heavy={heavy_s}")
+    print(f"[detect] disk_heavy={heavy_s}, cache_lance={cache_s}")
     gh_out = os.environ.get("GITHUB_OUTPUT")
     if gh_out:
         with open(gh_out, "a") as f:
             f.write(
                 f"mode={mode}\ntest_crates={test_s}\n"
-                f"clippy_crates={clippy_s}\ndisk_heavy={heavy_s}\n"
+                f"clippy_crates={clippy_s}\ndisk_heavy={heavy_s}\ncache_lance={cache_s}\n"
             )
 
 
@@ -321,7 +325,8 @@ def detect():
     heavy = sorted(test_crates & vendored_heavy_crates(dir2name, deps))
     if heavy:
         print(f"[detect] vendored-heavy test crates: {heavy} -> free disk first.")
-    return emit("subset", test_crates, seeds, bool(heavy))
+    cache_lance = not test_crates.isdisjoint(dependents_closure({STORAGE}, deps))
+    return emit("subset", test_crates, seeds, bool(heavy), cache_lance=cache_lance)
 
 
 def sh(cmd):
@@ -377,9 +382,19 @@ def self_test():
     for file in ["README.md", "docs/RUST.md", "deps/llm-access", "tools/ncmdump-rs", "patches/object_store"]:
         assert not is_cross_cutting(file) and owning_crate(file, dirs) is None
     assert owning_crate("crates/frontend/src/app.rs", dirs) == FRONTEND
-    consumers = dependents_closure({"static-flow-store"}, graph)
+    consumers = dependents_closure({STORAGE}, graph)
     assert {"static-flow-store", "sf-cli", "static-flow-backend"} <= consumers
-    assert "sf-cli" in vendored_heavy_crates(dirs, graph)
+    assert FRONTEND not in consumers
+    assert consumers <= vendored_heavy_crates(dirs, graph)
+    workspace = tomllib.loads((REPO / ROOT_MANIFEST).read_text())["workspace"]
+    engines = [REPO / "deps" / name for name in ("lance", "lancedb")]
+    owners = set()
+    for member, name in dirs.items():
+        manifest = tomllib.loads((REPO / member / ROOT_MANIFEST).read_text())
+        for path in member_dependencies(workspace, member, manifest):
+            if any(path.is_relative_to(engine) for engine in engines):
+                owners.add(name)
+    assert owners == {STORAGE}, owners
     cli, lib, other = ("sf-cli", "1", None), ("lib", "1", None), ("lib", "2", None)
     lock = {cli: ("lib 1",), lib: (), other: ()}
     assert _lock_reverse_reachable(lock, {lib}) == {cli, lib}

@@ -135,7 +135,11 @@ Use `sf-cli interactive ingest-page`.
 Canonical command:
 
 ```bash
-cargo run -q -p sf-cli -- interactive \
+ROOT_DIR="$PWD"
+source scripts/lib_staticflow_paths.sh
+scripts/build_host.sh cli --release
+SF_CLI="$CARGO_TARGET_DIR/release-backend/sf-cli"
+"$SF_CLI" interactive \
   --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   ingest-page \
   --url "<source_url>" \
@@ -177,7 +181,7 @@ If the user needs Chinese/English switching inside the interactive page:
 Canonical command:
 
 ```bash
-cargo run -q -p sf-cli -- interactive \
+"$SF_CLI" interactive \
   --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   add-locale \
   --page-id "ipg-<article_id>" \
@@ -213,13 +217,13 @@ Locale QA requirements before `add-locale`:
 DB verification:
 
 ```bash
-cargo run -q -p sf-cli -- db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
+"$SF_CLI" db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   query-rows articles --where "id = '<article_id>'" --limit 1
 
-cargo run -q -p sf-cli -- db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
+"$SF_CLI" db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   query-rows interactive_pages --where "id = 'ipg-<article_id>'" --limit 1
 
-cargo run -q -p sf-cli -- db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
+"$SF_CLI" db --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   query-rows interactive_page_locales --where "page_id = 'ipg-<article_id>'" --limit 10
 ```
 

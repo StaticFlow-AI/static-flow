@@ -55,10 +55,8 @@ async fn main() -> Result<()> {
 
     // Load environment variables
     let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-    // Dev defaults assume the process runs from the repo root (the canonical
-    // CWD: `start_backend_selfhosted.sh` cds there, and `make dev-backend` runs
-    // `cargo run -p static-flow-backend` from root). `data/` lives at the repo
-    // root; real runs set these env vars to absolute paths.
+    // Both `start_backend_selfhosted.sh` and `make dev-backend` launch from
+    // the repo root. Production uses absolute paths for all three databases.
     let db_uri = env::var("LANCEDB_URI").unwrap_or_else(|_| "data/lancedb".to_string());
     let comments_db_uri =
         env::var("COMMENTS_LANCEDB_URI").unwrap_or_else(|_| "data/lancedb-comments".to_string());

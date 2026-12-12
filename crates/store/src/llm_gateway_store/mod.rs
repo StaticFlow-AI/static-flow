@@ -12,17 +12,19 @@ mod types;
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use arrow_array::{
-    Array, Float64Array, Int64Array, StringArray, TimestampMillisecondArray, UInt64Array,
-};
 use futures::TryStreamExt;
-use lance::Dataset;
-use lancedb::{
-    connect,
-    database::CreateTableMode,
-    query::{ExecutableQuery, QueryBase, Select},
-    table::{OptimizeAction, OptimizeOptions},
-    Connection, Table,
+use static_flow_lance::{
+    arrow_array::{
+        Array, Float64Array, Int64Array, StringArray, TimestampMillisecondArray, UInt64Array,
+    },
+    lance::Dataset,
+    lancedb::{
+        connect,
+        database::CreateTableMode,
+        query::{ExecutableQuery, QueryBase, Select},
+        table::{OptimizeAction, OptimizeOptions},
+        Connection, Table,
+    },
 };
 
 use self::{
@@ -1875,16 +1877,18 @@ mod tests {
         collections::BTreeMap, fs, fs::OpenOptions, path::PathBuf, sync::Arc, time::Duration,
     };
 
-    use arrow_array::{
-        builder::{
-            BooleanBuilder, Float64Builder, StringBuilder, TimestampMillisecondBuilder,
-            UInt64Builder,
-        },
-        RecordBatch,
-    };
-    use arrow_schema::{DataType, Field, Schema};
     use fs2::FileExt;
-    use lancedb::connect;
+    use static_flow_lance::{
+        arrow_array::{
+            builder::{
+                BooleanBuilder, Float64Builder, StringBuilder, TimestampMillisecondBuilder,
+                UInt64Builder,
+            },
+            RecordBatch,
+        },
+        arrow_schema::{DataType, Field, Schema, TimeUnit},
+        lancedb::connect,
+    };
 
     use super::*;
 
@@ -3130,17 +3134,17 @@ mod tests {
             Field::new("usage_billable_tokens", DataType::UInt64, false),
             Field::new(
                 "last_used_at",
-                DataType::Timestamp(arrow_schema::TimeUnit::Millisecond, None),
+                DataType::Timestamp(TimeUnit::Millisecond, None),
                 true,
             ),
             Field::new(
                 "created_at",
-                DataType::Timestamp(arrow_schema::TimeUnit::Millisecond, None),
+                DataType::Timestamp(TimeUnit::Millisecond, None),
                 false,
             ),
             Field::new(
                 "updated_at",
-                DataType::Timestamp(arrow_schema::TimeUnit::Millisecond, None),
+                DataType::Timestamp(TimeUnit::Millisecond, None),
                 false,
             ),
             Field::new("route_strategy", DataType::Utf8, true),

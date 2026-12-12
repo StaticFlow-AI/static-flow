@@ -29,10 +29,10 @@ Use `DB_ROOT="$HOME/static-flow-data"` on macOS and `DB_ROOT=/mnt/wsl/data4tb/st
 ## Preconditions
 1. Use the current checkout and the OS-specific Cargo target from `AGENTS.md`.
    On macOS use `$HOME/static-flow-data/cargo-target/static_flow`. Prefer the
-   freshly built `$CARGO_TARGET_DIR/release/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
+   freshly built `$CARGO_TARGET_DIR/release-backend/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
    For managed Blob v2, never use binaries built before the storage upgrade.
 2. Verify CLI works: `<cli> --help`
-   - Build if needed: `cargo build -p sf-cli --release`
+   - Build if needed: `scripts/build_host.sh cli --release`
 3. If the checkout is newer than the chosen binary, rebuild before use.
 4. Do not prefer legacy `./bin/sf-cli` snapshots for storage-format-sensitive writes.
 5. Verify DB paths exist.

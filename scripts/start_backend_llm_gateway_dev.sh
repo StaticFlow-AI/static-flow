@@ -20,6 +20,7 @@ source "$ROOT_DIR/scripts/lib_local_media_proxy_env.sh"
 
 STATE_DIR="${STATE_DIR:-/tmp/staticflow-llm-gateway-e2e}"
 DB_ROOT="${DB_ROOT:-$STATE_DIR}"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 DB_PATH="${DB_PATH:-${LANCEDB_URI:-$DB_ROOT/content}}"
 COMMENTS_DB_PATH="${COMMENTS_DB_PATH:-${COMMENTS_LANCEDB_URI:-$DB_ROOT/comments}}"
 MUSIC_DB_PATH="${MUSIC_DB_PATH:-${MUSIC_LANCEDB_URI:-$DB_ROOT/music}}"
@@ -129,12 +130,12 @@ resolve_backend_bin() {
     echo "$BACKEND_BIN"
     return
   fi
-  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
-    echo "$ROOT_DIR/target/debug/static-flow-backend"
+  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
+    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"
     return
   fi
-  if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
-    echo "$ROOT_DIR/target/release-backend/static-flow-backend"
+  if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
+    echo "$CARGO_TARGET_DIR/release-backend/static-flow-backend"
     return
   fi
   if [[ -x "$ROOT_DIR/bin/static-flow-backend" ]]; then
@@ -142,9 +143,9 @@ resolve_backend_bin() {
     return
   fi
   log "Backend binary not found, building debug binary..."
-  cargo build -p static-flow-backend >/dev/null
-  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
-    echo "$ROOT_DIR/target/debug/static-flow-backend"
+  scripts/build_host.sh backend >/dev/null
+  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
+    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"
     return
   fi
   fail "Failed to build/find static-flow-backend binary."
@@ -272,7 +273,7 @@ mkdir -p "$STATE_DIR" "$DB_PATH" "$COMMENTS_DB_PATH" "$MUSIC_DB_PATH" "$(dirname
 
 if [[ "$BUILD_BACKEND" == "true" ]]; then
   log "Building debug backend..."
-  cargo build -p static-flow-backend
+  scripts/build_host.sh backend
 fi
 
 BACKEND_BIN_PATH="$(resolve_backend_bin)"

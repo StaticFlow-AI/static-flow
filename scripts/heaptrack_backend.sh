@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 source "$ROOT_DIR/scripts/lib_local_media_proxy_env.sh"
 
 # ── Defaults (same DB-root convention as start_backend_selfhosted.sh) ──
-DB_ROOT="${DB_ROOT:-/mnt/wsl/data4tb/static-flow-data}"
+source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 DB_PATH="${DB_PATH:-${LANCEDB_URI:-$DB_ROOT/lancedb}}"
 COMMENTS_DB_PATH="${COMMENTS_DB_PATH:-${COMMENTS_LANCEDB_URI:-$DB_ROOT/lancedb-comments}}"
 MUSIC_DB_PATH="${MUSIC_DB_PATH:-${MUSIC_LANCEDB_URI:-$DB_ROOT/lancedb-music}}"
@@ -21,18 +21,18 @@ fail() { echo "[heaptrack-backend][ERROR] $*" >&2; exit 1; }
 command -v heaptrack >/dev/null 2>&1 || fail "heaptrack not found. Install: sudo apt install heaptrack heaptrack-gui"
 
 BACKEND_BIN=""
-if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
-  BACKEND_BIN="$ROOT_DIR/target/release-backend/static-flow-backend"
+if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
+  BACKEND_BIN="$CARGO_TARGET_DIR/release-backend/static-flow-backend"
 elif [[ -x "$ROOT_DIR/bin/static-flow-backend" ]]; then
   BACKEND_BIN="$ROOT_DIR/bin/static-flow-backend"
 else
-  fail "Backend binary not found. Run: cargo build --profile release-backend -p static-flow-backend"
+  fail "Backend binary not found. Run: scripts/build_host.sh backend --release"
 fi
 
 # Warn if binary is stripped (heaptrack needs symbols)
 if file "$BACKEND_BIN" | grep -q "stripped"; then
   log "WARNING: binary is stripped — heaptrack will show raw addresses instead of function names."
-  log "Rebuild with: cargo build --profile release-backend -p static-flow-backend"
+  log "Rebuild with: scripts/build_host.sh backend --release"
 fi
 
 mkdir -p "$HEAPTRACK_OUTPUT_DIR"

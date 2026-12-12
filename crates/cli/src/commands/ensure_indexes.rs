@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use static_flow_store::storage;
+use static_flow_lance::{lancedb, storage};
 
 use super::db_manage::ensure_policy_indexes;
 use crate::db::connect_db;
@@ -46,7 +46,7 @@ pub async fn run(db_path: &Path) -> Result<()> {
 mod tests {
     use std::sync::Arc;
 
-    use arrow_schema::{DataType, Field, Schema};
+    use static_flow_lance::arrow_schema::{DataType, Field, Schema};
 
     use super::*;
     use crate::db::{has_fts_index, has_scalar_index};

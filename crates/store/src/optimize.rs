@@ -8,7 +8,7 @@ use std::{
 
 use fs2::FileExt;
 use futures::stream::{self, StreamExt};
-use lancedb::{
+use static_flow_lance::lancedb::{
     table::{CompactionOptions, OptimizeAction, OptimizeOptions},
     Connection, Table,
 };
@@ -524,10 +524,12 @@ mod tests {
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
-    use arrow_array::{Int32Array, RecordBatch};
-    use arrow_schema::{DataType, Field, Schema};
     use fs2::FileExt;
-    use lancedb::connect;
+    use static_flow_lance::{
+        arrow_array::{Int32Array, RecordBatch},
+        arrow_schema::{DataType, Field, Schema},
+        lancedb::connect,
+    };
 
     use super::{
         check_and_compact, check_opened_table_and_compact, count_small_fragments,
@@ -670,7 +672,7 @@ mod tests {
 
     #[tokio::test]
     async fn check_opened_table_and_compact_optimizes_dirty_indices_when_needed() {
-        use lancedb::index::{scalar::BTreeIndexBuilder, Index};
+        use static_flow_lance::lancedb::index::{scalar::BTreeIndexBuilder, Index};
 
         let dir = temp_db_dir();
         std::fs::create_dir_all(&dir).expect("create temp db dir");

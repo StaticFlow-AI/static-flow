@@ -4,18 +4,19 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::{Context, Result};
 #[cfg(not(target_arch = "wasm32"))]
-use arrow_array::{
+use futures::TryStreamExt;
+#[cfg(not(target_arch = "wasm32"))]
+use static_flow_embedding::{embed_image_bytes, IMAGE_VECTOR_DIM};
+use static_flow_lance::arrow_array;
+#[cfg(not(target_arch = "wasm32"))]
+use static_flow_lance::arrow_array::{
     builder::{FixedSizeListBuilder, Float32Builder, StringBuilder},
     RecordBatch, StringArray,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use arrow_schema::{DataType, Field, Schema};
+use static_flow_lance::arrow_schema::{DataType, Field, Schema};
 #[cfg(not(target_arch = "wasm32"))]
-use futures::TryStreamExt;
-#[cfg(not(target_arch = "wasm32"))]
-use lancedb::Table;
-#[cfg(not(target_arch = "wasm32"))]
-use static_flow_embedding::{embed_image_bytes, IMAGE_VECTOR_DIM};
+use static_flow_lance::lancedb::Table;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

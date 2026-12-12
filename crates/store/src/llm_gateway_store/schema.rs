@@ -8,11 +8,13 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
-use lancedb::{
-    index::{scalar::BTreeIndexBuilder, Index},
-    table::NewColumnTransform,
-    Connection, Table,
+use static_flow_lance::{
+    arrow_schema::{DataType, Field, Schema, TimeUnit},
+    lancedb::{
+        index::{scalar::BTreeIndexBuilder, Index},
+        table::NewColumnTransform,
+        Connection, Table,
+    },
 };
 
 use super::types::{
@@ -22,14 +24,7 @@ use super::types::{
     LLM_GATEWAY_SPONSOR_REQUESTS_TABLE, LLM_GATEWAY_TOKEN_REQUESTS_TABLE,
     LLM_GATEWAY_USAGE_EVENTS_TABLE,
 };
-use crate::lance_schema_encoding::{compressed_utf8_field, low_cardinality_utf8_field};
-#[cfg(test)]
-use crate::lance_schema_encoding::{
-    COMPRESSION_LEVEL_META_KEY, COMPRESSION_META_KEY, DICT_DIVISOR_META_KEY,
-    DICT_SIZE_RATIO_META_KEY, DICT_VALUES_COMPRESSION_LEVEL_META_KEY,
-    DICT_VALUES_COMPRESSION_META_KEY, HEAVY_TEXT_COMPRESSION_LEVEL, HEAVY_TEXT_COMPRESSION_SCHEME,
-    LOW_CARDINALITY_DICT_DIVISOR, LOW_CARDINALITY_DICT_SIZE_RATIO,
-};
+use crate::storage::{compressed_utf8_field, low_cardinality_utf8_field};
 
 /// Canonical schema for the `llm_gateway_keys` table.
 pub fn llm_gateway_keys_schema() -> Arc<Schema> {
@@ -1061,18 +1056,11 @@ pub fn escape_literal(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        llm_gateway_usage_events_schema, COMPRESSION_LEVEL_META_KEY, COMPRESSION_META_KEY,
-        DICT_DIVISOR_META_KEY, DICT_SIZE_RATIO_META_KEY, DICT_VALUES_COMPRESSION_LEVEL_META_KEY,
-        DICT_VALUES_COMPRESSION_META_KEY, HEAVY_TEXT_COMPRESSION_LEVEL,
-        HEAVY_TEXT_COMPRESSION_SCHEME, LOW_CARDINALITY_DICT_DIVISOR,
-        LOW_CARDINALITY_DICT_SIZE_RATIO,
-    };
+    use super::{llm_gateway_usage_events_schema, DataType};
 
     #[test]
     fn usage_event_heavy_text_columns_use_explicit_zstd_compression() {
         let schema = llm_gateway_usage_events_schema();
-        let expected_level = HEAVY_TEXT_COMPRESSION_LEVEL.to_string();
 
         for column in [
             "routing_diagnostics_json",
@@ -1088,17 +1076,17 @@ mod tests {
             assert_eq!(
                 field
                     .metadata()
-                    .get(COMPRESSION_META_KEY)
+                    .get("lance-encoding:compression")
                     .map(String::as_str),
-                Some(HEAVY_TEXT_COMPRESSION_SCHEME),
+                Some("zstd"),
                 "{column} should force zstd compression",
             );
             assert_eq!(
                 field
                     .metadata()
-                    .get(COMPRESSION_LEVEL_META_KEY)
+                    .get("lance-encoding:compression-level")
                     .map(String::as_str),
-                Some(expected_level.as_str()),
+                Some("6"),
                 "{column} should pin a zstd compression level",
             );
         }
@@ -1123,7 +1111,7 @@ mod tests {
                 .expect("usage-event routing metric column exists");
             assert_eq!(
                 field.data_type(),
-                &arrow_schema::DataType::UInt32,
+                &DataType::UInt32,
                 "{column} should use compact unsigned storage"
             );
         }
@@ -1132,7 +1120,7 @@ mod tests {
                 .field_with_name("request_body_bytes")
                 .expect("usage-event request body byte metric exists")
                 .data_type(),
-            &arrow_schema::DataType::UInt64,
+            &DataType::UInt64,
             "request_body_bytes should preserve byte counts without lossy narrowing"
         );
         assert!(
@@ -1148,9 +1136,6 @@ mod tests {
     #[test]
     fn usage_event_low_cardinality_columns_use_dictionary_friendly_metadata() {
         let schema = llm_gateway_usage_events_schema();
-        let expected_dict_divisor = LOW_CARDINALITY_DICT_DIVISOR.to_string();
-        let expected_dict_ratio = LOW_CARDINALITY_DICT_SIZE_RATIO.to_string();
-        let expected_level = HEAVY_TEXT_COMPRESSION_LEVEL.to_string();
 
         for column in [
             "key_id",
@@ -1170,33 +1155,33 @@ mod tests {
             assert_eq!(
                 field
                     .metadata()
-                    .get(DICT_DIVISOR_META_KEY)
+                    .get("lance-encoding:dict-divisor")
                     .map(String::as_str),
-                Some(expected_dict_divisor.as_str()),
+                Some("8"),
                 "{column} should cap dictionary cardinality by divisor",
             );
             assert_eq!(
                 field
                     .metadata()
-                    .get(DICT_SIZE_RATIO_META_KEY)
+                    .get("lance-encoding:dict-size-ratio")
                     .map(String::as_str),
-                Some(expected_dict_ratio.as_str()),
+                Some("0.98"),
                 "{column} should allow dictionary encoding when it materially shrinks data",
             );
             assert_eq!(
                 field
                     .metadata()
-                    .get(DICT_VALUES_COMPRESSION_META_KEY)
+                    .get("lance-encoding:dict-values-compression")
                     .map(String::as_str),
-                Some(HEAVY_TEXT_COMPRESSION_SCHEME),
+                Some("zstd"),
                 "{column} should compress dictionary values with zstd",
             );
             assert_eq!(
                 field
                     .metadata()
-                    .get(DICT_VALUES_COMPRESSION_LEVEL_META_KEY)
+                    .get("lance-encoding:dict-values-compression-level")
                     .map(String::as_str),
-                Some(expected_level.as_str()),
+                Some("6"),
                 "{column} should pin dictionary-value zstd level",
             );
         }

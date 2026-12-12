@@ -8,11 +8,12 @@ for live data and routing.
 ## Source tree
 
 ```text
-# Public workspace crates (11) — all under crates/
+# Public workspace crates (12) — all under crates/
 crates/frontend/                  Yew/WASM public site + site admin. LLM/Kiro/Codex
                                   `/admin/{llm,kiro}-gateway*` routes are handoff
                                   pages unless STATICFLOW_ENABLE_LEGACY_LLM_ADMIN=1
 crates/shared/                    Shared domain types and compatibility facade
+crates/lance-storage/             Shared embedded engine, Blob v2, row IDs and text encodings
 crates/store/                     LanceDB-backed content, comments, and music stores
 crates/embedding/                 Text and image embedding services
 crates/backend/                   Axum HTTP server — handlers, routes, state, workers, email
@@ -36,6 +37,20 @@ patches/             Archived object_store patch
 deps/                Public dependency submodules + private llm-access workspace
                      (live operator console: deps/llm-access/apps/llm-access-frontend)
 ```
+
+## Embedded storage
+
+`static-flow-lance` in [crates/lance-storage](../crates/lance-storage) is the
+only workspace crate with direct Lance, LanceDB and Arrow dependencies.
+It owns table creation, stable row IDs, managed Blob v2 reads and writes,
+column encoding and metadata updates. Its public re-exports give low-level
+queries the same Arrow and Lance types as the storage helpers.
+
+`sf-cli` uses the library directly for maintenance and goes through
+`static-flow-store` for domain operations. The Axum backend uses those same
+stores. The public `static_flow_store::storage` path stays available. The
+library has no dependency on app models, embedding, Axum or Yew. WASM builds
+stay outside this graph. See [shared host builds](development.md#shared-host-builds).
 
 ## Dependencies and integration peers
 

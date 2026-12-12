@@ -12,8 +12,8 @@ includes the WASM target. Follow the [build budget](development.md#local-builds)
 before each build. Check that no DB path overrides point to an existing installation.
 
 ```bash
-cargo build --locked --release -p static-flow-backend -p sf-cli --jobs 4
-export PATH="$CARGO_TARGET_DIR/release:$PATH"
+scripts/build_host.sh both --release
+export PATH="$CARGO_TARGET_DIR/release-backend:$PATH"
 bash scripts/build_frontend_selfhosted.sh
 DB_ROOT="$PWD/data" bash scripts/start_backend_selfhosted.sh
 ```

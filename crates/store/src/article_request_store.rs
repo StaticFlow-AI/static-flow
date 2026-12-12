@@ -1,22 +1,24 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use arrow_array::{
-    builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
-    Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMillisecondArray,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Utc;
 use futures::TryStreamExt;
-use lancedb::{
-    connect,
-    query::{ExecutableQuery, QueryBase, Select},
-    Connection, Table,
-};
 use serde::{Deserialize, Serialize};
+use static_flow_lance::{
+    arrow_array::{
+        builder::{Int32Builder, StringBuilder, TimestampMillisecondBuilder},
+        Array, ArrayRef, Int32Array, RecordBatch, StringArray, TimestampMillisecondArray,
+    },
+    arrow_schema::{DataType, Field, Schema, TimeUnit},
+    lancedb::{
+        connect,
+        query::{ExecutableQuery, QueryBase, Select},
+        Connection, Table,
+    },
+};
 use static_flow_shared::task_status::TaskStatus;
 
-use crate::lance_schema_encoding::{compressed_utf8_field, low_cardinality_utf8_field};
+use crate::storage::{compressed_utf8_field, low_cardinality_utf8_field};
 
 pub const REQUEST_STATUS_PENDING: &str = "pending";
 pub const REQUEST_STATUS_APPROVED: &str = "approved";
@@ -932,9 +934,11 @@ mod tests {
     };
 
     use anyhow::{Context, Result};
-    use arrow_array::RecordBatch;
-    use arrow_schema::{DataType, Field, Schema, TimeUnit};
-    use lancedb::connect;
+    use static_flow_lance::{
+        arrow_array::RecordBatch,
+        arrow_schema::{DataType, Field, Schema, TimeUnit},
+        lancedb::connect,
+    };
 
     use super::{request_ai_chunks_schema, ArticleRequestStore};
     use crate::article_request_store::NewArticleRequestInput;

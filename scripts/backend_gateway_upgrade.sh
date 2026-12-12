@@ -68,7 +68,7 @@ wait_health() {
 
 build_candidate_backend() {
   log "building candidate backend artifact via cargo"
-  cargo build --locked --profile release-backend -p static-flow-backend --jobs 1
+  CARGO_BUILD_JOBS=1 scripts/build_host.sh backend --release
   CANDIDATE_BACKEND_BIN="$CARGO_TARGET_DIR/release-backend/static-flow-backend"
   [[ -x "$CANDIDATE_BACKEND_BIN" ]] || fail "missing candidate backend binary: $CANDIDATE_BACKEND_BIN"
 }

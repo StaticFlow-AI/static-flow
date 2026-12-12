@@ -1,16 +1,19 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use arrow_array::{
-    builder::{
-        BinaryBuilder, FixedSizeListBuilder, Float32Builder, Int32Builder, LargeBinaryBuilder,
-        ListBuilder, StringBuilder, TimestampMillisecondBuilder,
-    },
-    ArrayRef, RecordBatch,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use serde::{Deserialize, Serialize};
 use static_flow_embedding::{IMAGE_VECTOR_DIM, TEXT_VECTOR_DIM_EN, TEXT_VECTOR_DIM_ZH};
+use static_flow_lance::{
+    arrow_array::{
+        builder::{
+            BinaryBuilder, FixedSizeListBuilder, Float32Builder, Int32Builder, LargeBinaryBuilder,
+            ListBuilder, StringBuilder, TimestampMillisecondBuilder,
+        },
+        ArrayRef, RecordBatch,
+    },
+    arrow_schema::{DataType, Field, Schema, TimeUnit},
+    lancedb, storage,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArticleRecord {
@@ -61,21 +64,21 @@ pub fn article_schema() -> Arc<Schema> {
     Arc::new(Schema::new(vec![
         Field::new("id", DataType::Utf8, false),
         Field::new("title", DataType::Utf8, false),
-        static_flow_store::storage::compressed_utf8_field("content", false),
-        static_flow_store::storage::compressed_utf8_field("content_en", true),
+        storage::compressed_utf8_field("content", false),
+        storage::compressed_utf8_field("content_en", true),
         Field::new("summary", DataType::Utf8, false),
-        static_flow_store::storage::compressed_utf8_field("detailed_summary", true),
+        storage::compressed_utf8_field("detailed_summary", true),
         Field::new(
             "tags",
             DataType::List(Arc::new(Field::new("item", DataType::Utf8, true))),
             false,
         ),
-        static_flow_store::storage::low_cardinality_utf8_field("category", false),
-        static_flow_store::storage::low_cardinality_utf8_field("author", false),
+        storage::low_cardinality_utf8_field("category", false),
+        storage::low_cardinality_utf8_field("author", false),
         Field::new("date", DataType::Utf8, false),
         Field::new("featured_image", DataType::Utf8, true),
         Field::new("read_time", DataType::Int32, false),
-        static_flow_store::storage::low_cardinality_utf8_field("article_kind", true),
+        storage::low_cardinality_utf8_field("article_kind", true),
         Field::new("source_url", DataType::Utf8, true),
         Field::new("interactive_page_id", DataType::Utf8, true),
         Field::new(
@@ -100,7 +103,7 @@ pub fn article_schema() -> Arc<Schema> {
 }
 
 pub fn image_schema() -> Arc<Schema> {
-    static_flow_store::storage::managed_schema(Schema::new(vec![
+    storage::managed_schema(Schema::new(vec![
         Field::new("id", DataType::Utf8, false),
         Field::new("filename", DataType::Utf8, false),
         lancedb::blob("data", false),
@@ -329,7 +332,7 @@ pub fn build_image_batch(records: &[&ImageRecord]) -> Result<RecordBatch> {
     let arrays: Vec<ArrayRef> = vec![
         Arc::new(id_builder.finish()),
         Arc::new(filename_builder.finish()),
-        static_flow_store::storage::blob_array(data_builder.finish())?,
+        storage::blob_array(data_builder.finish())?,
         Arc::new(thumb_builder.finish()),
         Arc::new(vector_builder.finish()),
         Arc::new(metadata_builder.finish()),

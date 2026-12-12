@@ -170,16 +170,20 @@ print("ALL GATES PASSED:", {"headings": len(zh["headings"]), "fences": zh["fence
 ## 5. Live LanceDB Safe Publication and HTTP Verification
 
 ### Step 5.1: Resolve Fresh `sf-cli`
-Check in order (rebuild with `CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow cargo build -p sf-cli --release --jobs 8` only if no other Rust build is running and source is newer):
-1. `/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow/release/sf-cli`
-2. `./target/release/sf-cli`
-3. `./target/debug/sf-cli`
+Follow the [host build checks](../../../docs/development.md#shared-host-builds).
+From the checkout root, run
+
+```bash
+ROOT_DIR="$PWD"
+source scripts/lib_staticflow_paths.sh
+scripts/build_host.sh cli --release
+export SF_CLI="$CARGO_TARGET_DIR/release-backend/sf-cli"
+```
 
 Never use legacy `./bin/sf-cli` snapshots.
 
 ### Step 5.2: Import Verified `2x` Diagram PNGs
 ```bash
-SF_CLI=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow/release/sf-cli
 LIVE_DB=/mnt/wsl/data4tb/static-flow-data/lancedb
 
 "$SF_CLI" write-images \
@@ -222,7 +226,7 @@ When bypassing `write-article` on live `/mnt/wsl/data4tb/static-flow-data/lanced
      ```
    - **Case B — Updating an existing live article row**: prefer `"$SF_CLI" db --db-path "$LIVE_DB" update-rows articles --where "id = '<article_id>'" --set ...` (`table.update().only_if(...)`) updating **only** `content`, `content_en`, `summary`, `detailed_summary`, `read_time`, `vector_zh`, `vector_en`, and `updated_at` (leaving `date`, `created_at`, `featured_image`, `tags`, `category`, `article_kind`, etc. untouched on the live row), because repeated `upsert-article` (`merge_insert(&["id"])`) fails with `Ambiguous merge inserts` whenever `articles.id_idx` has `unindexed_rows > 0`:
      ```python
-     import lancedb, subprocess, time
+     import lancedb, os, subprocess, time
 
      scratch_row = lancedb.connect("/tmp/<work_dir>/scratch_db").open_table("articles").to_arrow().to_pylist()[0]
      sql_str = lambda s: "'" + s.replace("'", "''") + "'"
@@ -230,7 +234,7 @@ When bypassing `write-article` on live `/mnt/wsl/data4tb/static-flow-data/lanced
      now_ms = int(time.time() * 1000)
 
      subprocess.run([
-         "/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow/release/sf-cli",
+         os.environ["SF_CLI"],
          "db", "--db-path", "/mnt/wsl/data4tb/static-flow-data/lancedb",
          "update-rows", "articles",
          "--where", f"id = {sql_str(scratch_row['id'])}",

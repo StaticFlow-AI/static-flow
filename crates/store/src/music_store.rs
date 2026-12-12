@@ -4,27 +4,31 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use arrow_array::{
-    builder::{
-        FixedSizeListBuilder, Float32Builder, LargeBinaryBuilder, StringBuilder,
-        TimestampMillisecondBuilder, UInt64Builder,
-    },
-    Array, FixedSizeListArray, RecordBatch, StringArray, TimestampMillisecondArray, UInt64Array,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Utc;
 use futures::TryStreamExt;
-use lancedb::{
-    connect,
-    index::{scalar::BTreeIndexBuilder, Index},
-    query::{ExecutableQuery, HasQuery, QueryBase, Select},
-    table::NewColumnTransform,
-    Connection, Table,
-};
 use serde::{Deserialize, Serialize};
 use static_flow_embedding::text::{
     detect_language, embed_text_with_language, TextEmbeddingLanguage, TEXT_VECTOR_DIM_EN,
     TEXT_VECTOR_DIM_ZH,
+};
+use static_flow_lance::{
+    arrow_array::{
+        self,
+        builder::{
+            FixedSizeListBuilder, Float32Builder, LargeBinaryBuilder, StringBuilder,
+            TimestampMillisecondBuilder, UInt64Builder,
+        },
+        Array, FixedSizeListArray, RecordBatch, StringArray, TimestampMillisecondArray,
+        UInt64Array,
+    },
+    arrow_schema::{DataType, Field, Schema, TimeUnit},
+    lancedb::{
+        self, connect,
+        index::{scalar::BTreeIndexBuilder, Index},
+        query::{ExecutableQuery, HasQuery, QueryBase, Select},
+        table::NewColumnTransform,
+        Connection, Table,
+    },
 };
 
 // ---------------------------------------------------------------------------

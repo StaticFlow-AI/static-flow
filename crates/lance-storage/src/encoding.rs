@@ -2,17 +2,16 @@ use std::collections::HashMap;
 
 use arrow_schema::{DataType, Field};
 
-pub(crate) const COMPRESSION_META_KEY: &str = "lance-encoding:compression";
-pub(crate) const COMPRESSION_LEVEL_META_KEY: &str = "lance-encoding:compression-level";
-pub(crate) const DICT_DIVISOR_META_KEY: &str = "lance-encoding:dict-divisor";
-pub(crate) const DICT_SIZE_RATIO_META_KEY: &str = "lance-encoding:dict-size-ratio";
-pub(crate) const DICT_VALUES_COMPRESSION_META_KEY: &str = "lance-encoding:dict-values-compression";
-pub(crate) const DICT_VALUES_COMPRESSION_LEVEL_META_KEY: &str =
-    "lance-encoding:dict-values-compression-level";
-pub(crate) const HEAVY_TEXT_COMPRESSION_SCHEME: &str = "zstd";
-pub(crate) const HEAVY_TEXT_COMPRESSION_LEVEL: i32 = 6;
-pub(crate) const LOW_CARDINALITY_DICT_DIVISOR: u64 = 8;
-pub(crate) const LOW_CARDINALITY_DICT_SIZE_RATIO: f64 = 0.98;
+const COMPRESSION_META_KEY: &str = "lance-encoding:compression";
+const COMPRESSION_LEVEL_META_KEY: &str = "lance-encoding:compression-level";
+const DICT_DIVISOR_META_KEY: &str = "lance-encoding:dict-divisor";
+const DICT_SIZE_RATIO_META_KEY: &str = "lance-encoding:dict-size-ratio";
+const DICT_VALUES_COMPRESSION_META_KEY: &str = "lance-encoding:dict-values-compression";
+const DICT_VALUES_COMPRESSION_LEVEL_META_KEY: &str = "lance-encoding:dict-values-compression-level";
+const HEAVY_TEXT_COMPRESSION_SCHEME: &str = "zstd";
+const HEAVY_TEXT_COMPRESSION_LEVEL: i32 = 6;
+const LOW_CARDINALITY_DICT_DIVISOR: u64 = 8;
+const LOW_CARDINALITY_DICT_SIZE_RATIO: f64 = 0.98;
 
 fn low_cardinality_metadata() -> HashMap<String, String> {
     let mut metadata = HashMap::new();

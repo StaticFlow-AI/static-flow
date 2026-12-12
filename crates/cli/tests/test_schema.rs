@@ -2,10 +2,12 @@
 
 #[cfg(test)]
 mod tests {
-    use arrow_array::{Array, FixedSizeListArray, Int32Array, ListArray, StringArray};
-    use arrow_schema::{DataType, TimeUnit};
     use sf_cli::schema::{self, ArticleRecord};
     use static_flow_embedding::{IMAGE_VECTOR_DIM, TEXT_VECTOR_DIM_EN, TEXT_VECTOR_DIM_ZH};
+    use static_flow_lance::{
+        arrow_array::{Array, FixedSizeListArray, Int32Array, ListArray, StringArray},
+        arrow_schema::{DataType, TimeUnit},
+    };
 
     #[test]
     fn article_schema_has_expected_fields() {

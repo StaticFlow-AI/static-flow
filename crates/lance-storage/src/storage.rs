@@ -16,7 +16,7 @@ use lancedb::{
     Connection, Table,
 };
 
-pub use crate::lance_schema_encoding::{compressed_utf8_field, low_cardinality_utf8_field};
+pub use crate::encoding::{compressed_utf8_field, low_cardinality_utf8_field};
 
 /// Use the stable file format and stable logical row IDs even for empty tables
 /// and overwrites, which otherwise reset the row ID mode.
@@ -39,6 +39,17 @@ pub fn file_version() -> &'static str {
 /// Whether the table uses the reverse-ordered v2 version listing.
 pub fn has_v2_manifest_paths(dataset: &lance::Dataset) -> bool {
     dataset.manifest_location().naming_scheme == ManifestNamingScheme::V2
+}
+
+/// Check the manifest of the embedded dataset for stable logical row IDs.
+pub async fn table_uses_stable_row_ids(table: &Table) -> Result<bool> {
+    let dataset = table
+        .dataset()
+        .with_context(|| format!("table `{}` has no native dataset", table.name()))?
+        .get()
+        .await
+        .with_context(|| format!("failed to load dataset for `{}`", table.name()))?;
+    Ok(dataset.manifest().uses_stable_row_ids())
 }
 
 /// Enable independently owned payloads so compaction can reuse existing
@@ -66,13 +77,7 @@ pub async fn require_managed_blob(table: &Table, column: &str) -> Result<()> {
     ensure!(
         has_managed_blobs(&schema)
             && schema.field_with_name(column).is_ok_and(lancedb::is_blob)
-            && table
-                .dataset()
-                .context("embedded dataset required")?
-                .get()
-                .await?
-                .manifest()
-                .uses_stable_row_ids(),
+            && table_uses_stable_row_ids(table).await?,
         "{}.{column} needs managed Blob v2 and stable row IDs. Migrate with sf-cli db \
          rewrite-storage before writing",
         table.name(),
@@ -125,7 +130,7 @@ pub async fn ensure_table(db: &Connection, name: &str, schema: SchemaRef) -> Res
 }
 
 /// Add all missing optional text fields in one schema transaction.
-pub(crate) async fn ensure_text_columns(table: &Table, columns: &[&str]) -> Result<()> {
+pub async fn ensure_text_columns(table: &Table, columns: &[&str]) -> Result<()> {
     let schema = table.schema().await?;
     let missing: Vec<_> = columns
         .iter()
@@ -145,7 +150,7 @@ pub(crate) async fn ensure_text_columns(table: &Table, columns: &[&str]) -> Resu
 
 /// Resolve metadata and a logical ID together. A physical row address can be
 /// invalidated as soon as compaction replaces the fragment.
-pub(crate) async fn lookup_blob_row(
+pub async fn lookup_blob_row(
     table: &Table,
     predicate: String,
     columns: &[&str],
@@ -175,7 +180,7 @@ pub(crate) async fn lookup_blob_row(
 
 /// All three StaticFlow payload columns are required. Do not mask a dangling
 /// reference or null payload as a not-found API result.
-pub(crate) async fn open_blob(table: &Table, column: &str, row_id: u64) -> Result<BlobFile> {
+pub async fn open_blob(table: &Table, column: &str, row_id: u64) -> Result<BlobFile> {
     table
         .fetch_blob_files(column, &[row_id])
         .await?
@@ -235,4 +240,32 @@ pub async fn update_metadata(table: &Table, changes: RecordBatch) -> Result<()> 
         stats.num_updated_rows
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blob_input_preserves_nulls_empty_values_and_the_original_buffer() -> Result<()> {
+        let payloads = LargeBinaryArray::from(vec![None, Some(&b""[..]), Some(&b"payload"[..])]);
+        let original = payloads.value_data().as_ptr();
+        let input = blob_array(payloads)?;
+        let blobs = input
+            .as_any()
+            .downcast_ref::<StructArray>()
+            .context("Blob v2 struct")?;
+        assert!(blobs.is_null(0));
+        assert!(blobs.is_valid(1));
+        assert!(blobs.is_valid(2));
+        let values = blobs
+            .column(0)
+            .as_any()
+            .downcast_ref::<LargeBinaryArray>()
+            .context("inline data")?;
+        assert!(values.value(1).is_empty());
+        assert_eq!(values.value(2), b"payload");
+        assert_eq!(values.value_data().as_ptr(), original);
+        Ok(())
+    }
 }

@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use image::GenericImageView;
 use regex::Regex;
 use static_flow_embedding::{detect_language, embed_text_with_language, TextEmbeddingLanguage};
+use static_flow_lance::lancedb;
 use static_flow_shared::normalize_taxonomy_key;
 
 use crate::{

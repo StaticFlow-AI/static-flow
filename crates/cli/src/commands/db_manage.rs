@@ -9,22 +9,27 @@ use std::{
 };
 
 use anyhow::{anyhow, bail, Context, Result};
-use arrow::{compute::cast, util::pretty::pretty_format_batches};
-use arrow_array::{
-    Array, ArrayRef, BinaryArray, FixedSizeListArray, LargeBinaryArray, RecordBatch, StringArray,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Duration as ChronoDuration;
 use futures::TryStreamExt;
-use lance::dataset::ColumnAlteration;
-use lancedb::{
-    query::{ExecutableQuery, QueryBase, Select},
-    table::{OptimizeAction, OptimizeOptions},
-    Connection, Table,
-};
 use rewrite::rebuild_table_into_temp_db;
 pub use rewrite::{catch_up_behavior_events, rewrite_storage};
 use static_flow_embedding::{embed_image_bytes, embed_text_with_language, TextEmbeddingLanguage};
+use static_flow_lance::{
+    arrow::{self, compute::cast, util::pretty::pretty_format_batches},
+    arrow_array::{
+        self, Array, ArrayRef, BinaryArray, FixedSizeListArray, LargeBinaryArray, RecordBatch,
+        StringArray,
+    },
+    arrow_schema::{self, DataType, Field, Schema, TimeUnit},
+    lance::dataset::ColumnAlteration,
+    lancedb::{
+        self,
+        query::{ExecutableQuery, QueryBase, Select},
+        table::{OptimizeAction, OptimizeOptions},
+        Connection, Table,
+    },
+    storage::{self, table_uses_stable_row_ids},
+};
 use static_flow_store::{
     article_request_store::request_ai_chunks_schema,
     comments_store::comment_ai_chunks_schema,
@@ -42,7 +47,6 @@ use static_flow_store::{
         acquire_table_access_file_lock, compact_table, local_table_access_lock_path,
         local_table_rewrite_lock_path, prune_table_versions, TableAccessFileGuard, TableAccessMode,
     },
-    storage,
 };
 
 use crate::{
@@ -1523,16 +1527,6 @@ fn table_backup_path(db_path: &Path, table_name: &str) -> Result<PathBuf> {
     Ok(backup_root.join(format!("{table_name}-legacy-{stamp}.lance")))
 }
 
-async fn table_uses_stable_row_ids(table: &Table) -> Result<bool> {
-    let dataset = table
-        .dataset()
-        .ok_or_else(|| anyhow!("table `{}` has no native dataset", table.name()))?
-        .get()
-        .await
-        .with_context(|| format!("failed to load dataset for `{}`", table.name()))?;
-    Ok(dataset.manifest().uses_stable_row_ids())
-}
-
 async fn audit_one_table(table: &Table) -> Result<TableStorageAudit> {
     let dataset = table
         .dataset()
@@ -2423,7 +2417,7 @@ pub async fn test_blob_compact(db_path: &Path, count: usize, blob_size: usize) -
 // ---------------------------------------------------------------------------
 
 pub async fn verify_audio(db_path: &Path, ids: Option<String>, limit: Option<usize>) -> Result<()> {
-    use lancedb::query::QueryExecutionOptions;
+    use static_flow_lance::lancedb::query::QueryExecutionOptions;
 
     // Never bootstrap a database or mutate the schema during a read-only
     // verification. Resolve every payload on the same snapshot as its ID.
@@ -2483,7 +2477,7 @@ pub async fn verify_audio(db_path: &Path, ids: Option<String>, limit: Option<usi
 
 #[cfg(test)]
 mod tests {
-    use arrow_schema::Field;
+    use static_flow_lance::arrow_schema::Field;
     use static_flow_store::llm_gateway_store::{
         LlmGatewayKeyRecord, LlmGatewayRuntimeConfigRecord, LlmGatewayUsageEventRecord,
         LLM_GATEWAY_KEY_STATUS_ACTIVE, LLM_GATEWAY_PROTOCOL_OPENAI, LLM_GATEWAY_PROVIDER_CODEX,
@@ -2881,7 +2875,7 @@ mod tests {
 
     #[tokio::test]
     async fn rebuild_table_stable_applies_canonical_api_behavior_schema_metadata() {
-        use arrow_array::TimestampMillisecondArray;
+        use static_flow_lance::arrow_array::TimestampMillisecondArray;
         let dir = temp_db_path("rebuild-api-behavior-schema");
         let db = connect_db(&dir).await.expect("connect db");
         let schema = Arc::new(Schema::new(vec![

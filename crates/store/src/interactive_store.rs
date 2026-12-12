@@ -1,22 +1,26 @@
 use std::{sync::Arc, time::Instant};
 
 use anyhow::{Context, Result};
-use arrow_array::{
-    builder::{
-        Int32Builder, LargeBinaryBuilder, StringBuilder, TimestampMillisecondBuilder, UInt64Builder,
-    },
-    Array, ArrayRef, BooleanArray, Int32Array, RecordBatch, StringArray, TimestampMillisecondArray,
-    UInt64Array,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use chrono::Utc;
 use futures::TryStreamExt;
-use lancedb::{
-    connect,
-    query::{ExecutableQuery, QueryBase, Select},
-    Connection, Table,
-};
 use serde::{Deserialize, Serialize};
+use static_flow_lance::{
+    arrow_array::{
+        self,
+        builder::{
+            Int32Builder, LargeBinaryBuilder, StringBuilder, TimestampMillisecondBuilder,
+            UInt64Builder,
+        },
+        Array, ArrayRef, BooleanArray, Int32Array, RecordBatch, StringArray,
+        TimestampMillisecondArray, UInt64Array,
+    },
+    arrow_schema::{DataType, Field, Schema, TimeUnit},
+    lancedb::{
+        self, connect,
+        query::{ExecutableQuery, QueryBase, Select},
+        Connection, Table,
+    },
+};
 
 pub const INTERACTIVE_PAGES_TABLE: &str = "interactive_pages";
 pub const INTERACTIVE_PAGE_LOCALES_TABLE: &str = "interactive_page_locales";

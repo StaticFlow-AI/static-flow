@@ -3,14 +3,16 @@
 ## 1. CLI and DB Preflight
 Use the target directory defined in AGENTS.md. On macOS this is
 `$HOME/static-flow-data/cargo-target/static_flow`. On WSL use the data4tb mount.
-Run only a current build of `$CARGO_TARGET_DIR/release/sf-cli` or
+Run only a current build of `$CARGO_TARGET_DIR/release-backend/sf-cli` or
 `$CARGO_TARGET_DIR/debug/sf-cli`. Rebuild after changes to the checkout or
 storage submodules. Verify the database path and storage layout before writing.
 
 ```bash
-cargo build --locked -p sf-cli --release --jobs 4
-"$CARGO_TARGET_DIR/release/sf-cli" --help
-"$CARGO_TARGET_DIR/release/sf-cli" db --db-path "$DB_ROOT/lancedb" audit-storage
+ROOT_DIR="$PWD"
+source scripts/lib_staticflow_paths.sh
+scripts/build_host.sh cli --release
+"$CARGO_TARGET_DIR/release-backend/sf-cli" --help
+"$CARGO_TARGET_DIR/release-backend/sf-cli" db --db-path "$DB_ROOT/lancedb" audit-storage
 ```
 
 All production tables use stable row IDs. The managed payload columns are

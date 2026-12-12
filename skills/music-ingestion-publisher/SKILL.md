@@ -65,8 +65,8 @@ still use `ncmdump-cli lyric <netease_track_id> -o <dir> --json` for lyrics.
    ```bash
    ROOT_DIR="$PWD"
    source scripts/lib_staticflow_paths.sh
-   cargo build --locked -p sf-cli --release --jobs 4
-   export SF_CLI_PATH="$CARGO_TARGET_DIR/release/sf-cli"
+   scripts/build_host.sh cli --release
+   export SF_CLI_PATH="$CARGO_TARGET_DIR/release-backend/sf-cli"
    export MUSIC_DB_PATH="${MUSIC_DB_PATH:-$DB_ROOT/lancedb-music}"
    ```
 3. **Music DB**. Verify the selected path before writing. The Mac uses

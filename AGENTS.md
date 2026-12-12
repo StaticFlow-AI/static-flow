@@ -43,7 +43,8 @@ cutover. Use temporary databases and fake peers. Avoid live data in tests.
   `cargo-target/static_flow` on macOS or WSL. Run one local Rust build or
   check at a time across all repositories. Use 4–8 jobs when memory allows.
   Keep at least **30 GB free** on this Mac throughout builds and tests. Budget
-  for peak usage before starting. Protect reusable dependency artifacts.
+  for peak usage before starting. Use `scripts/build_host.sh cli`, `backend`
+  or `both` to share compiled LanceDB dependencies. Keep caches intact.
 - Enumerate changed files and check Lance and LanceDB status before formatting.
   Stop on unexpected edits. Run pinned rustfmt on exact changed Rust files
   only with child traversal off. Never use `cargo fmt`, workspace-wide

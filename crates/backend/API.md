@@ -834,31 +834,35 @@ ALLOWED_ORIGINS=https://acking-you.github.io \
 
 ### Q2: 如何把本地笔记目录导入？
 
-使用 CLI：
+在仓库根目录构建 CLI，后续示例使用同一个终端环境。
 
 ```bash
-./target/release/sf-cli sync-notes --db-path ./data/lancedb --dir ./content --recursive --generate-thumbnail
+ROOT_DIR="$PWD"
+source scripts/lib_staticflow_paths.sh
+scripts/build_host.sh cli --release
+export PATH="$CARGO_TARGET_DIR/release-backend:$PATH"
+sf-cli sync-notes --db-path ./data/lancedb --dir ./content --recursive --generate-thumbnail
 ```
 
 默认会自动执行 index-only optimize，把新写入数据纳入索引覆盖。
 如使用了 `--no-auto-optimize`（批量场景），请在批次末尾手动执行：
 
 ```bash
-./target/release/sf-cli db --db-path ./data/lancedb ensure-indexes
-./target/release/sf-cli db --db-path ./data/lancedb optimize articles
-./target/release/sf-cli db --db-path ./data/lancedb optimize images
+sf-cli db --db-path ./data/lancedb ensure-indexes
+sf-cli db --db-path ./data/lancedb optimize articles
+sf-cli db --db-path ./data/lancedb optimize images
 ```
 
 若需要立刻清理未引用/孤儿文件并回收空间，可直接一键执行：
 
 ```bash
-./target/release/sf-cli db --db-path ./data/lancedb cleanup-orphans --table images
+sf-cli db --db-path ./data/lancedb cleanup-orphans --table images
 ```
 
 批量处理全部清理目标表（`articles`、`images`、`taxonomies`、`article_views`；若 `article_views` 尚未创建会自动跳过）：
 
 ```bash
-./target/release/sf-cli db --db-path ./data/lancedb cleanup-orphans
+sf-cli db --db-path ./data/lancedb cleanup-orphans
 ```
 
 ### Q3: 是否仍需把图片放到后端静态目录？
@@ -875,7 +879,7 @@ ALLOWED_ORIGINS=https://acking-you.github.io \
 `write-article` 现已支持 `--date YYYY-MM-DD`：
 
 ```bash
-./target/release/sf-cli write-article --db-path ./data/lancedb --file ./post.md --date 2026-02-10 ...
+sf-cli write-article --db-path ./data/lancedb --file ./post.md --date 2026-02-10 ...
 ```
 
 日期优先级为：`--date` > frontmatter `date` > 当天日期。
@@ -885,14 +889,14 @@ ALLOWED_ORIGINS=https://acking-you.github.io \
 可以使用 `sf-cli api` 子命令（和 backend API 共用同一套 LanceDB 访问代码）：
 
 ```bash
-./target/release/sf-cli api --db-path ./data/lancedb list-articles --category Tech
-./target/release/sf-cli api --db-path ./data/lancedb get-article frontend-architecture
-./target/release/sf-cli api --db-path ./data/lancedb search --q "staticflow"
-./target/release/sf-cli api --db-path ./data/lancedb semantic-search --q "前端 架构"
-./target/release/sf-cli api --db-path ./data/lancedb related-articles frontend-architecture
-./target/release/sf-cli api --db-path ./data/lancedb list-tags
-./target/release/sf-cli api --db-path ./data/lancedb list-categories
-./target/release/sf-cli api --db-path ./data/lancedb list-images
-./target/release/sf-cli api --db-path ./data/lancedb search-images --id <image_id>
-./target/release/sf-cli api --db-path ./data/lancedb get-image <image_id_or_filename> --thumb --out ./tmp-thumb.bin
+sf-cli api --db-path ./data/lancedb list-articles --category Tech
+sf-cli api --db-path ./data/lancedb get-article frontend-architecture
+sf-cli api --db-path ./data/lancedb search --q "staticflow"
+sf-cli api --db-path ./data/lancedb semantic-search --q "前端 架构"
+sf-cli api --db-path ./data/lancedb related-articles frontend-architecture
+sf-cli api --db-path ./data/lancedb list-tags
+sf-cli api --db-path ./data/lancedb list-categories
+sf-cli api --db-path ./data/lancedb list-images
+sf-cli api --db-path ./data/lancedb search-images --id <image_id>
+sf-cli api --db-path ./data/lancedb get-image <image_id_or_filename> --thumb --out ./tmp-thumb.bin
 ```

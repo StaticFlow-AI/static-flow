@@ -12,7 +12,7 @@ review, music requests and article imports.
 
 ## Try the CLI
 
-Install Git, Rustup, a native compiler and `protoc`. Use a fresh checkout
+Install Git, Rustup, Python 3.11+, a native compiler and `protoc`. Use a fresh checkout
 and an empty data directory. Only public build dependencies are required.
 
 ```bash
@@ -23,10 +23,12 @@ ROOT_DIR="$PWD"
 source scripts/lib_staticflow_paths.sh
 mkdir -p "$CARGO_TARGET_DIR"
 df -h "$CARGO_TARGET_DIR"
-cargo build --locked -p sf-cli --jobs 4
+scripts/build_host.sh cli
 "$CARGO_TARGET_DIR/debug/sf-cli" init --db-path ./data/lancedb
 "$CARGO_TARGET_DIR/debug/sf-cli" query --db-path ./data/lancedb --table articles --limit 10
 ```
+
+Build the backend with `scripts/build_host.sh backend` to [reuse the same storage libraries](docs/development.md#shared-host-builds).
 
 ## Next steps
 
