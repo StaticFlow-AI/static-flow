@@ -29,7 +29,7 @@ worker's database, including for large catalogs.
 set -eo pipefail
 : "${SF_CLI_PATH:?}" "${MUSIC_DB_PATH:?}" "${id:?}"
 [[ "$id" =~ ^[1-9][0-9]*$ ]] || exit 2
-"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" count-rows songs \
+RUST_LOG=warn,sf_cli=info "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" count-rows songs \
   --where "id='netease-$id'"
 ```
 
@@ -100,10 +100,10 @@ fi
 ### Verify the record and audio
 
 ```bash
-"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" query-rows songs \
+RUST_LOG=warn,sf_cli=info "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" query-rows songs \
   --where "id='netease-$id'" \
   --columns id,title,artist,album,album_id,cover_image,format,duration_ms,source,source_id
-"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" verify-audio --ids "netease-$id"
+RUST_LOG=warn,sf_cli=info "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" verify-audio --ids "netease-$id"
 ```
 
 Compare the row with the manifest, confirm the audio check passed and

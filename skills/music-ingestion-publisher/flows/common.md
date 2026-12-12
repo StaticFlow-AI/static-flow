@@ -10,14 +10,20 @@ the stable-row-ID, managed Blob v2 table keeps its audio and metadata together.
 A new table generation may assign new internal row IDs. Look up songs by
 their business ID.
 
+`sf-cli db` reports row counts, query results and audio verification through
+its INFO logger on stderr. The read commands below set `RUST_LOG` for that
+invocation so a quiet worker environment still shows the result. Inspect
+stderr as well as the exit status. An empty log cannot establish that a
+song is absent or that its audio passed verification.
+
 ## Verification (Post-Write)
 
 ```bash
-"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" \
+RUST_LOG=warn,sf_cli=info "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" \
   query-rows songs \
   --where "id='<song_id>'" \
   --columns id,title,artist,album,album_id,cover_image,format
-"$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" verify-audio --ids '<song_id>'
+RUST_LOG=warn,sf_cli=info "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" verify-audio --ids '<song_id>'
 ```
 Checklist:
 - `title`, `artist`, `album` populated (not "Unknown")

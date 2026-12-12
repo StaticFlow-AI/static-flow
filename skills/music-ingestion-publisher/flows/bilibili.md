@@ -18,7 +18,7 @@ errors. Lyrics are still fetched from Netease via `ncmdump-cli lyric`.
    ```bash
    set -eo pipefail
    [[ "$bvid" =~ ^BV[a-zA-Z0-9]+$ ]] || exit 2
-   "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" count-rows songs \
+   RUST_LOG=warn,sf_cli=info "$SF_CLI_PATH" db --db-path "$MUSIC_DB_PATH" count-rows songs \
      --where "id='bilibili-$bvid'"
    ```
 3. Get the video cover, then download into a fresh work directory.
