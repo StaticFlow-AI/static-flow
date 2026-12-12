@@ -39,7 +39,7 @@ cd "$LLM_ACCESS_DIR"
 check_build_budget
 cargo test -p llm-access-opencode -p llm-access-opencode-gateway --locked --jobs "$BUILD_JOBS"
 check_build_budget
-cargo clippy -p llm-access-opencode -p llm-access-opencode-gateway --all-targets --locked --jobs "$BUILD_JOBS" -- -D warnings
+cargo clippy -p llm-access-opencode -p llm-access-opencode-gateway --all-targets --locked --no-deps --jobs "$BUILD_JOBS" -- -D warnings
 check_build_budget
 cargo build -p llm-access-opencode-gateway --release --locked --jobs "$BUILD_JOBS"
 

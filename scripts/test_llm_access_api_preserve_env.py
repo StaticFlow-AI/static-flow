@@ -17,6 +17,17 @@ with tempfile.TemporaryDirectory(prefix='kiro-review-release-mock-') as tmp:
     for name in ('0099_cursor_key_cache_rate.sql', '0100_key_reasoning_effort.sql',
                  '0102_managed_cache_default.sql'):
         (migrations / name).touch()
+    # The build and transfers are mocked. Keep the WSL mount and process
+    # preflight inside the fixture as well, including on macOS and hosted CI.
+    (bin_dir / 'df').write_text("""#!/usr/bin/env bash
+set -eu
+[[ "$1" == -h && ( "$2" == /mnt/wsl/data4tb || "$2" == "$MOCK_TARGET" ) ]]
+printf 'disk check\\n' >> "$MOCK_LOG"
+""")
+    (bin_dir / 'pgrep').write_text("""#!/usr/bin/env bash
+printf 'process check\\n' >> "$MOCK_LOG"
+exit 1
+""")
     (bin_dir / 'cargo').write_text('''#!/usr/bin/env bash
 set -eu
 printf 'cargo %s\\n' "$*" >> "$MOCK_LOG"
@@ -74,7 +85,7 @@ fi
         env = os.environ.copy()
         env.update({
             'PATH': str(bin_dir) + os.pathsep + env['PATH'],
-            'MOCK_LOG': str(log), 'MOCK_KEY': str(key),
+            'MOCK_LOG': str(log), 'MOCK_KEY': str(key), 'MOCK_TARGET': str(tmp / 'target'),
             'LLM_ACCESS_CLOUD_RELEASE_CONFIG': str(config),
             'LLM_ACCESS_LOCAL_NEON_ENV_FILE': str(neon),
             'LLM_ACCESS_DIR': str(child),
@@ -92,6 +103,9 @@ fi
         entries = list(output.iterdir())
         staged = {path.name for path in entries}
         lines = log.read_text().splitlines()
+        assert 'disk check' in lines and 'process check' in lines
+        checks = [line for line in lines if line.startswith('cargo clippy ')]
+        assert checks and all('--no-deps' in line.split() for line in checks), checks
         uploads = [line for line in lines if line.startswith('scp ')]
         activation = [line for line in lines if line.startswith('ssh ')][-1]
         assert len(uploads) == 2

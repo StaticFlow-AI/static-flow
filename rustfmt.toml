@@ -1,5 +1,5 @@
 # Rust 代码格式化配置
-# 运行 `cargo fmt` 时会自动应用这些规则
+# 按 rustfmt-toolchain 固定的版本，仅格式化改动的文件。
 
 # === 基础设置 ===
 edition = "2021"

@@ -33,7 +33,6 @@ web-sys = { workspace = true, features = [
 js-sys = { workspace = true }
 pulldown-cmark = { workspace = true }
 urlencoding = "2.1"
-base64 = "0.22.1"
 
 # Shared crate
 static-flow-shared = { path = "../shared" }

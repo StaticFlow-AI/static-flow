@@ -153,7 +153,7 @@ pub async fn list_upload_tasks(
     for task in tasks {
         reconciled.push(reconcile_task_with_disk(&state, task).await?);
     }
-    reconciled.sort_by(|left, right| right.updated_at_ms.cmp(&left.updated_at_ms));
+    reconciled.sort_by_key(|task| std::cmp::Reverse(task.updated_at_ms));
 
     let total = reconciled.len();
     let page = reconciled

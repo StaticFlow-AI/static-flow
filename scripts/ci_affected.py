@@ -9,14 +9,13 @@ Subcommands:
   run-test    `cargo test` for the affected crates (changed + dependents), or
               the full workspace for `all`.
   run-clippy  `cargo clippy` for the changed crates only (frontend on the wasm
-              target), or the curated host+wasm set for `all`.
+              target), or all host crates and the wasm frontend for `all`.
 
 Crate-set rationale:
   * test uses the dependents closure -- a library change can break a dependent's
     behaviour, so dependents must be tested.
   * clippy uses only the directly-changed crates -- clippy lints the code in a
-    crate, and pulling in untouched dependents would surface their latent
-    warnings (most crates have never been clippy-gated in CI).
+    crate. A full plan covers all first-party packages.
   * Cargo.lock changes are attributed via the lock's own dependency graph
     (lock_affected_members) instead of forcing a full workspace run: only the
     members that transitively depend on a changed lock entry are seeded.
@@ -33,52 +32,30 @@ import os
 import subprocess
 import sys
 import tomllib
-from copy import deepcopy
 from collections import defaultdict
 from pathlib import Path
+
+from ci_changes import changed_files, member_dependencies
 
 REPO = Path(__file__).resolve().parent.parent
 FRONTEND = "static-flow-frontend"
 ROOT_MANIFEST = "Cargo.toml"
 
-# Files whose change can affect every crate's build/lint, so they force a full
-# run rather than a per-crate subset: the toolchain pin (rust-toolchain*), cargo
-# config (.cargo/), and the vendored trees first-party crates compile through
-# path deps / patches -- deps/ (lance, lancedb, pingora, ffmpeg-sidecar) and
-# patches/ (object_store, patched in by the root [patch.crates-io]). Standalone
-# repositories checked out below deps/ but excluded from this Cargo workspace
-# are explicitly ignored. CI YAML and scripts deliberately are NOT here: they
-# change no Rust code, so a PR touching only them compiles nothing; the `detect`
-# job itself exercises this selector.
-#
-# The root manifest is handled separately. Global workspace dependency, patch,
-# profile, or resolver changes are cross-cutting, but a pure
-# [workspace].members edit is just crate membership bookkeeping and should not
-# drag vendored lance/datafusion builds into unrelated PRs.
-#
-# Cargo.lock is deliberately NOT here either. When a PR already changes
-# first-party crate files, those crates are the source of truth for the build
-# scope and the lockfile follows their dependency closure. A lock-only change
-# still gets attributed through the lock graph -- see lock_affected_members().
-# This prevents a new isolated crate from pulling unrelated workspace members
-# into CI just because Cargo unified shared third-party versions in Cargo.lock.
-CROSS_EXACT = set()
-CROSS_PREFIX = (".cargo/", "deps/", "patches/")
-NON_RUST_DEPS_PREFIX = ("deps/AntigravityManager", "deps/llm-access")
+# Shared build inputs, CI configuration and the five public path dependencies
+# invalidate the workspace. Standalone services and optional tools have their
+# own CI. A membership-only change and lockfile-only changes are handled below.
+CROSS_EXACT = {
+    ".github/workflows/ci.yml", "scripts/ci_changes.py", "scripts/ci_affected.py",
+    "scripts/ci_rust_toolchain_channel.sh", "scripts/init_public_build_submodules.sh",
+    "rustfmt.toml", "rustfmt-toolchain", "clippy.toml", ".clippy.toml",
+}
+PUBLIC_BUILD_DEPS = (
+    "deps/lance", "deps/lancedb", "deps/pingora", "deps/ffmpeg-sidecar", "deps/jieba-rs",
+)
 
 
 def run(cmd, **kw):
     return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, **kw)
-
-
-def manifest_dep_items(ct):
-    """Yield (name, spec) across every dependency table of one manifest,
-    including the target-specific ones (e.g. the non-wasm table that gates
-    static-flow-shared's lance/lancedb deps)."""
-    for sect in ("dependencies", "dev-dependencies", "build-dependencies"):
-        yield from ct.get(sect, {}).items()
-        for target_tables in ct.get("target", {}).values():
-            yield from target_tables.get(sect, {}).items()
 
 
 def workspace_graph():
@@ -88,24 +65,18 @@ def workspace_graph():
     any target), resolved via path deps. No cargo invocation, so no
     submodules required.
     """
-    root_manifest = tomllib.load(open(REPO / "Cargo.toml", "rb"))
-    members = root_manifest["workspace"]["members"]
-    dir2name = {}
-    for m in members:
-        ct = tomllib.load(open(REPO / m / "Cargo.toml", "rb"))
-        dir2name[m] = ct["package"]["name"]
+    workspace = tomllib.loads((REPO / "Cargo.toml").read_text())["workspace"]
+    manifests = {
+        m: tomllib.loads((REPO / m / "Cargo.toml").read_text()) for m in workspace["members"]
+    }
+    dir2name = {m: doc["package"]["name"] for m, doc in manifests.items()}
     deps = defaultdict(set)
-    for m in members:
-        ct = tomllib.load(open(REPO / m / "Cargo.toml", "rb"))
-        for _key, spec in manifest_dep_items(ct):
-            if isinstance(spec, dict) and "path" in spec:
-                tgt = (REPO / m / spec["path"]).resolve()
-                try:
-                    rel = tgt.relative_to(REPO).as_posix()
-                except ValueError:
-                    continue
+    for member, manifest in manifests.items():
+        for target in member_dependencies(workspace, member, manifest):
+            if target.is_relative_to(REPO):
+                rel = target.relative_to(REPO).as_posix()
                 if rel in dir2name:
-                    deps[dir2name[m]].add(dir2name[rel])
+                    deps[dir2name[member]].add(dir2name[rel])
     return dir2name, deps
 
 
@@ -119,24 +90,13 @@ def vendored_heavy_crates(dir2name, deps):
     entries whose path points under deps/, plus direct member path deps into
     deps/.
     """
-    root_manifest = tomllib.load(open(REPO / "Cargo.toml", "rb"))
-    vendored_names = {
-        name
-        for name, spec in root_manifest.get("workspace", {}).get("dependencies", {}).items()
-        if isinstance(spec, dict) and str(spec.get("path", "")).startswith("deps/")
-    }
+    workspace = tomllib.loads((REPO / "Cargo.toml").read_text())["workspace"]
     direct = set()
-    for m, crate in dir2name.items():
-        ct = tomllib.load(open(REPO / m / "Cargo.toml", "rb"))
-        for name, spec in manifest_dep_items(ct):
-            if name in vendored_names and not (isinstance(spec, dict) and "path" in spec):
-                direct.add(crate)
-                break
-            if isinstance(spec, dict) and "path" in spec:
-                tgt = (REPO / m / spec["path"]).resolve()
-                if tgt.is_relative_to(REPO / "deps"):
-                    direct.add(crate)
-                    break
+    for member, crate in dir2name.items():
+        manifest = tomllib.loads((REPO / member / "Cargo.toml").read_text())
+        paths = member_dependencies(workspace, member, manifest)
+        if any(p.is_relative_to(REPO / "deps") for p in paths):
+            direct.add(crate)
     # Propagate through the member graph: a crate is heavy when any member
     # in its forward dependency closure is.
     heavy = set()
@@ -154,29 +114,12 @@ def vendored_heavy_crates(dir2name, deps):
     return heavy
 
 
-def changed_files(base, head):
-    """Files changed between base and head, or None if undeterminable."""
-    if not base or not head or set(base) <= {"0"}:
-        return None
-    res = run(["git", "diff", "--name-only", f"{base}...{head}"])
-    if res.returncode != 0:
-        res = run(["git", "diff", "--name-only", base, head])
-    if res.returncode != 0:
-        return None
-    return [f for f in res.stdout.splitlines() if f.strip()]
-
-
-def is_non_rust_dep_path(f):
-    return any(f == p or f.startswith(p + "/") for p in NON_RUST_DEPS_PREFIX)
-
-
 def is_cross_cutting(f):
-    if is_non_rust_dep_path(f):
-        return False
     return (
         f in CROSS_EXACT
-        or any(f.startswith(p) for p in CROSS_PREFIX)
-        or Path(f).name.startswith("rust-toolchain")
+        or f.startswith(".cargo/")
+        or any(f == p or f.startswith(p + "/") for p in PUBLIC_BUILD_DEPS)
+        or f in {"rust-toolchain", "rust-toolchain.toml", ".gitmodules"}
     )
 
 
@@ -190,22 +133,17 @@ def _toml_at(rev, path):
         return None
 
 
-def _without_workspace_members(manifest):
-    stripped = deepcopy(manifest)
-    workspace = stripped.get("workspace")
-    if isinstance(workspace, dict):
-        workspace.pop("members", None)
-    return stripped
-
-
-def root_manifest_change_is_workspace_members_only(base, head):
-    mb = run(["git", "merge-base", base, head])
-    old_rev = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
-    old_manifest = _toml_at(old_rev, ROOT_MANIFEST)
-    new_manifest = _toml_at(head, ROOT_MANIFEST)
-    if old_manifest is None or new_manifest is None:
-        return False
-    return _without_workspace_members(old_manifest) == _without_workspace_members(new_manifest)
+def added_members(base, head):
+    """Scope additive member changes. Removal or any other edit needs a full run."""
+    old = _toml_at(base, ROOT_MANIFEST)
+    new = _toml_at(head, ROOT_MANIFEST)
+    if old is None or new is None:
+        return None
+    before = set(old.get("workspace", {}).pop("members", []))
+    after = set(new.get("workspace", {}).pop("members", []))
+    if old != new or not before.issubset(after):
+        return None
+    return after - before
 
 
 def owning_crate(f, dir2name):
@@ -284,9 +222,7 @@ def lock_affected_members(base, head, member_names):
     lockfile format-version change) and the caller should fall back to the
     full workspace.
     """
-    mb = run(["git", "merge-base", base, head])
-    old_rev = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
-    old = _lock_packages(old_rev)
+    old = _lock_packages(base)
     new = _lock_packages(head)
     if old is None or new is None:
         return None
@@ -353,28 +289,31 @@ def detect():
         return emit("none", [], [], False)
 
     cross_hits = {f for f in files if is_cross_cutting(f)}
-    if ROOT_MANIFEST in files:
-        if root_manifest_change_is_workspace_members_only(base, head):
-            print("[detect] root Cargo.toml change is limited to workspace members.")
-        else:
-            cross_hits.add(ROOT_MANIFEST)
+    additions = added_members(base, head) if ROOT_MANIFEST in files else set()
+    if additions is None:
+        cross_hits.add(ROOT_MANIFEST)
 
     if cross_hits:
         hit = sorted(cross_hits)[:5]
         print(f"[detect] cross-cutting change(s): {hit} -> full workspace.")
         return emit("all", [], [], True)
     dir2name, deps = workspace_graph()
-    seeds = {c for c in (owning_crate(f, dir2name) for f in files) if c}
+    if any(f.startswith("crates/") and not owning_crate(f, dir2name) for f in files):
+        print("[detect] unknown crate path -> full workspace.")
+        return emit("all", [], [], True)
+    if not additions.issubset(dir2name):
+        print("[detect] manifest differs from the checkout -> full workspace.")
+        return emit("all", [], [], True)
+    seeds = {dir2name[member] for member in additions}
+    seeds.update(c for c in (owning_crate(f, dir2name) for f in files) if c)
     if "Cargo.lock" in files:
-        if seeds:
-            print(f"[detect] Cargo.lock change scoped to first-party crates: {sorted(seeds)}")
-        else:
-            lock_seeds = lock_affected_members(base, head, set(dir2name.values()))
-            if lock_seeds is None:
-                print("[detect] Cargo.lock change not attributable -> full workspace.")
-                return emit("all", [], [], True)
-            print(f"[detect] Cargo.lock changes map to crates: {sorted(lock_seeds)}")
-            seeds |= lock_seeds
+        # A single commit may change unrelated code and locked dependencies.
+        lock_seeds = lock_affected_members(base, head, set(dir2name.values()))
+        if lock_seeds is None:
+            print("[detect] Cargo.lock change not attributable -> full workspace.")
+            return emit("all", [], [], True)
+        print(f"[detect] Cargo.lock changes map to crates: {sorted(lock_seeds)}")
+        seeds |= lock_seeds
     if not seeds:
         print("[detect] no first-party crate affected (docs/vendored only).")
         return emit("none", [], [], False)
@@ -395,11 +334,13 @@ def sh(cmd):
 def run_test():
     mode = os.environ.get("MODE", "")
     crates = os.environ.get("CRATES", "").split()
-    if mode == "none" or (mode == "subset" and not crates):
+    if mode == "none":
         print("No affected crates; skipping tests.")
         return 0
     if mode == "all":
         return sh(["cargo", "test", "--workspace", "--locked"])
+    if mode != "subset" or not crates:
+        raise SystemExit("invalid test plan")
     cmd = ["cargo", "test", "--locked"]
     for c in crates:
         cmd += ["-p", c]
@@ -409,45 +350,55 @@ def run_test():
 def run_clippy():
     mode = os.environ.get("MODE", "")
     crates = os.environ.get("CRATES", "").split()
-    if mode == "none" or (mode == "subset" and not crates):
-        print("No changed crates; skipping clippy.")
+    if mode == "none":
         return 0
-    if mode == "all":
-        rc = sh([
-            "cargo", "clippy", "-p", "static-flow-shared", "-p", "static-flow-store",
-            "-p", "static-flow-embedding", "-p", "static-flow-backend",
-            "-p", "sf-cli", "--tests", "--", "-D", "warnings",
-        ])
-        return rc or sh([
-            "cargo", "clippy", "-p", FRONTEND,
-            "--target", "wasm32-unknown-unknown", "--", "-D", "warnings",
-        ])
-    rc = 0
-    non_frontend = [c for c in crates if c != FRONTEND]
-    if non_frontend:
-        cmd = ["cargo", "clippy"]
-        for c in non_frontend:
-            cmd += ["-p", c]
-        cmd += ["--tests", "--", "-D", "warnings"]
-        rc = sh(cmd)
-    if FRONTEND in crates:
-        rc = rc or sh([
-            "cargo", "clippy", "-p", FRONTEND,
-            "--target", "wasm32-unknown-unknown", "--", "-D", "warnings",
-        ])
-    return rc
+    if mode != "all" and (mode != "subset" or not crates):
+        raise SystemExit("invalid Clippy plan")
+    common = ["cargo", "clippy", "--locked", "--no-deps"]
+    deny = ["--", "-D", "warnings"]
+    host = ["--workspace", "--exclude", FRONTEND] if mode == "all" else [
+        arg for name in crates if name != FRONTEND for arg in ("-p", name)
+    ]
+    if host:
+        status = sh([*common, *host, "--all-targets", *deny])
+        if status:
+            return status
+    if mode == "all" or FRONTEND in crates:
+        return sh([*common, "-p", FRONTEND, "--target", "wasm32-unknown-unknown", *deny])
+    return 0
+
+
+def self_test():
+    dirs, graph = workspace_graph()
+    assert changed_files("", "HEAD") is None
+    for file in ["scripts/ci_changes.py", "scripts/ci_affected.py", "rustfmt-toolchain",
+                 "rust-toolchain.toml", ".github/workflows/ci.yml", *PUBLIC_BUILD_DEPS]:
+        assert is_cross_cutting(file), file
+    for file in ["README.md", "docs/RUST.md", "deps/llm-access", "tools/ncmdump-rs", "patches/object_store"]:
+        assert not is_cross_cutting(file) and owning_crate(file, dirs) is None
+    assert owning_crate("crates/frontend/src/app.rs", dirs) == FRONTEND
+    consumers = dependents_closure({"static-flow-store"}, graph)
+    assert {"static-flow-store", "sf-cli", "static-flow-backend"} <= consumers
+    assert "sf-cli" in vendored_heavy_crates(dirs, graph)
+    cli, lib, other = ("sf-cli", "1", None), ("lib", "1", None), ("lib", "2", None)
+    lock = {cli: ("lib 1",), lib: (), other: ()}
+    assert _lock_reverse_reachable(lock, {lib}) == {cli, lib}
+    assert _lock_reverse_reachable(lock, {other}) == {other}
+    print("affected-crate selector self-test passed")
 
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "detect":
+    if cmd == "self-test":
+        self_test()
+    elif cmd == "detect":
         detect()
     elif cmd == "run-test":
         sys.exit(run_test())
     elif cmd == "run-clippy":
         sys.exit(run_clippy())
     else:
-        sys.exit(f"usage: {sys.argv[0]} {{detect|run-test|run-clippy}}")
+        sys.exit(f"usage: {sys.argv[0]} {{self-test|detect|run-test|run-clippy}}")
 
 
 if __name__ == "__main__":

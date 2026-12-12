@@ -27,7 +27,6 @@ flate2 = "1.1"
 zstd = "0.13"
 maxminddb = "0.27"
 async-stream = "0.3"
-eventsource-stream = "0.2"
 futures-util = "0.3"
 url = "2.5"
 urlencoding = "2.1"
@@ -46,14 +45,10 @@ static-flow-email = { path = "../email-notifier" }
 static-flow-media-types = { path = "../media-types", optional = true }
 base64 = "0.22.1"
 bytes = "1.10"
-crc = "3.3"
 hex = "0.4"
-lopdf = "0.38"
 rusqlite = { version = "0.37", features = ["bundled"] }
 uuid = { version = "1.18", features = ["v4"] }
 rand = "0.8"
-lru = "0.12"
-charabia = "0.9"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

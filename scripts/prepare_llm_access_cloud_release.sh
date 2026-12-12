@@ -172,7 +172,7 @@ if [[ "$PREPARE_TARGET" == "cursor" ]]; then
 
   log "running llm-access Cursor clippy"
   check_build_budget
-  cargo clippy -p llm-access-cursor-protocol -p llm-access-cursor --all-targets --locked --jobs "$BUILD_JOBS" -- -D warnings
+  cargo clippy -p llm-access-cursor-protocol -p llm-access-cursor --all-targets --locked --no-deps --jobs "$BUILD_JOBS" -- -D warnings
 
   log "building Cursor release binary"
   check_build_budget
@@ -293,7 +293,7 @@ cargo test -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-ac
 
 log "running llm-access clippy"
 check_build_budget
-cargo clippy -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access -p llm-access-codex-image --jobs "$BUILD_JOBS" -- -D warnings
+cargo clippy -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access -p llm-access-codex-image --no-deps --jobs "$BUILD_JOBS" -- -D warnings
 
 log "building release binaries"
 check_build_budget

@@ -6,28 +6,23 @@ Codex/Kiro/LLM operator pages (`/admin/llm-gateway*`, `/admin/kiro-gateway*`) ar
 
 ## Development Environment
 
-- **Rust** toolchain pinned by the repository `rust-toolchain.toml` (currently `nightly-2026-08-21`)
+- **Rust** toolchain pinned by the repository `rust-toolchain.toml`
 - **wasm32-unknown-unknown** target: `rustup target add wasm32-unknown-unknown`
 - **Trunk** CLI for bundling and serving (`cargo install trunk`)
 - **Node.js 24**, npm, curl and tar for the driving world build
 - Optional: a local backend on `http://127.0.0.1:39080` for API proxy during development
 
-## Common Commands
+## Common commands
+
+From the repository root, follow the [build and formatting rules](../../docs/development.md)
+and run one command at a time.
 
 ```bash
-# Start the development server with automatic rebuilds
-trunk serve
-
-# Create an optimized production bundle in dist/
-# For public deployment, use scripts/build_frontend_selfhosted.sh instead
-trunk build --release
-
-# Format only changed files (do not run cargo fmt at workspace root)
-rustfmt src/changed_file.rs
-
-# Lint with Clippy (fail on warnings by default)
-cargo clippy -- -D warnings
+cargo clippy --locked --no-deps -p static-flow-frontend --target wasm32-unknown-unknown -- -D warnings
+bash scripts/start_frontend_with_api.sh --open
 ```
+
+Use `bash scripts/build_frontend_selfhosted.sh` for a production bundle with the public API base.
 
 ## 3D blog world
 

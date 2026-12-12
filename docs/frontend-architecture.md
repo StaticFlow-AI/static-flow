@@ -19,14 +19,14 @@
 
 | 技术 | 版本 | 作用 |
 |------|------|------|
-| **Rust** | nightly-2026-08-21 | 编程语言 |
-| **Yew** | 0.21 | 前端框架（类似 React） |
+| **Rust** | 由 `rust-toolchain.toml` 固定 | 编程语言 |
+| **Yew** | 0.23 | 前端框架（类似 React） |
 | **WebAssembly** | - | 编译目标格式 |
-| **Trunk** | 0.20.3 | 构建工具和开发服务器 |
+| **Trunk** | 0.21.14 | 构建工具和开发服务器 |
 | **wasm-bindgen** | 0.2 | JS ↔ WASM 桥接 |
 | **web-sys** | 0.3 | 浏览器 API 绑定 |
-| **yew-router** | 0.18 | 客户端路由 |
-| **pulldown-cmark** | 0.9 | Markdown 解析器 |
+| **yew-router** | 0.20 | 客户端路由 |
+| **pulldown-cmark** | 0.13 | Markdown 解析器 |
 
 ### 架构对比
 
@@ -100,8 +100,7 @@ trunk serve --port 8080 --open
 #### 6. 优化
 生产构建时使用 `wasm-opt` 压缩 WASM 体积：
 ```bash
-trunk build --release
-# 内部调用 wasm-opt -Oz output.wasm
+bash scripts/build_frontend_selfhosted.sh
 ```
 
 ### Trunk 配置文件
@@ -378,8 +377,8 @@ trunk serve
 
 ```bash
 # 构建优化后的生产版本
-cd frontend
-trunk build --release
+# 在仓库根目录执行
+bash scripts/build_frontend_selfhosted.sh
 
 # 产物位于 crates/frontend/dist/
 # - WASM 文件已压缩（wasm-opt -Oz）
@@ -584,18 +583,9 @@ yew = { workspace = true }
 
 ### 工具安装
 ```bash
-# 安装 Rust 工具链
-rustup install nightly-2026-08-21
-rustup target add wasm32-unknown-unknown
-
-# 安装 Trunk
-cargo install trunk
-
-# 安装 wasm-opt（可选，用于进一步优化）
-cargo install wasm-opt
+# 从仓库根目录读取 rust-toolchain.toml，安装固定版本和 WASM 目标
+rustup toolchain install --no-self-update
+cargo install --locked trunk --version 0.21.14
 ```
 
----
-
-**更新日期**: 2025-11-15
-**维护者**: Claude Code
+自托管构建还需安装 Binaryen 提供的 `wasm-opt`。详见[开发说明](development.md)和[启动步骤](usage.md)。

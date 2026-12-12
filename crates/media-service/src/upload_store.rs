@@ -53,7 +53,7 @@ pub async fn list_tasks(upload_root: &Path) -> Result<Vec<UploadTaskRecord>> {
         }
     }
 
-    tasks.sort_by(|left, right| right.updated_at_ms.cmp(&left.updated_at_ms));
+    tasks.sort_by_key(|task| std::cmp::Reverse(task.updated_at_ms));
     Ok(tasks)
 }
 

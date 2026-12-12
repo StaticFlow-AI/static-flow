@@ -38,7 +38,7 @@ export CARGO_TARGET_DIR
 export LD_LIBRARY_PATH="$CARGO_TARGET_DIR/debug/deps${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cd "$LLM_ACCESS_DIR"
 cargo test -p llm-access-managed-protocol -p llm-access-antigravity-protocol -p llm-access-antigravity --locked --jobs "$BUILD_JOBS"
-cargo clippy -p llm-access-managed-protocol -p llm-access-antigravity-protocol -p llm-access-antigravity --all-targets --locked --jobs "$BUILD_JOBS" -- -D warnings
+cargo clippy -p llm-access-managed-protocol -p llm-access-antigravity-protocol -p llm-access-antigravity --all-targets --locked --no-deps --jobs "$BUILD_JOBS" -- -D warnings
 # Build separately to keep the Antigravity binary free of Cursor features.
 cargo build -p llm-access-antigravity --release --locked --jobs "$BUILD_JOBS"
 
