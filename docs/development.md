@@ -156,11 +156,16 @@ The operator console has separate checks in `deps/llm-access/AGENTS.md`.
 
 [CI](../.github/workflows/ci.yml) tests the selector, fetches the comparison
 commit only if needed and checks edited first-party Rust lines. Clippy covers
-the changed packages. Tests add reverse dependencies. Shared inputs and
-unavailable history trigger full coverage. Direct dependencies compile as
-needed. Other repositories keep their own lint and test policies. A pure
-documentation or optional gitlink update skips compilation. Superseded PR
-runs are cancelled and only the default branch saves caches.
+the changed packages. Tests add reverse dependencies. When those tests need
+LanceDB, CI runs `cargo test --workspace --locked` just like `make test`.
+Changing the selected packages can change features in shared dependencies
+such as `ahash` and `parking_lot`, forcing Cargo to rebuild Arrow, DataFusion
+and Lance. A single workspace selection lets these jobs share a cache.
+Frontend-only and gateway-only tests stay scoped to their affected packages.
+Shared inputs and unavailable history trigger full coverage. Direct
+dependencies compile as needed. Other repositories keep their own lint and test
+policies. A pure documentation or optional gitlink update skips compilation.
+Superseded PR runs are cancelled and only the default branch saves caches.
 
 The hosted test job uses [sccache](https://github.com/mozilla/sccache/blob/v0.21.0/docs/GHA.md)
 for the Lance and LanceDB source checkouts and `static-flow-lance`. This
@@ -171,8 +176,10 @@ sccache installation. The action reports cache hits in the job summary.
 
 Inspect a committed range with
 `BASE_SHA=HEAD^ HEAD_SHA=HEAD python3 -B scripts/ci_affected.py detect`.
-For command previews, set `CI_AFFECTED_DRY_RUN=1`, `MODE=all` and invoke
-`python3 -B scripts/ci_affected.py run-clippy` or `run-test`.
+For command previews set `CI_AFFECTED_DRY_RUN=1`. Pass the selector's
+`test_mode` and `test_crates` as `MODE` and `CRATES` to
+`python3 -B scripts/ci_affected.py run-test`. For `run-clippy` use `mode` and
+`clippy_crates` instead.
 
 ## Publication
 

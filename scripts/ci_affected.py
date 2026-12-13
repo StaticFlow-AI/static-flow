@@ -6,14 +6,14 @@ Subcommands:
   detect      Compute mode (none|all|subset) + the per-job crate lists and
               write them to $GITHUB_OUTPUT. Stdlib-only (tomllib + git), needs
               no cargo and no submodules, so the gate job never compiles.
-  run-test    `cargo test` for the affected crates (changed + dependents), or
-              the full workspace for `all`.
+  run-test    `cargo test` for affected crates and their dependents. Tests
+              that need LanceDB select the whole first-party workspace.
   run-clippy  `cargo clippy` for the changed crates only (frontend on the wasm
               target), or all host crates and the wasm frontend for `all`.
 
 Crate-set rationale:
-  * test uses the dependents closure -- a library change can break a dependent's
-    behaviour, so dependents must be tested.
+  * Tests cover the dependents closure. Storage builds use one Cargo package
+    selection to keep Arrow and DataFusion features stable across changes.
   * clippy uses only the directly-changed crates -- clippy lints the code in a
     crate. A full plan covers all first-party packages.
   * Cargo.lock changes are attributed via the lock's own dependency graph
@@ -26,7 +26,7 @@ Crate-set rationale:
 
 Env:
   BASE_SHA, HEAD_SHA   PR base/head (or push before/after); used by `detect`.
-  MODE, CRATES         consumed by run-test / run-clippy (from gate outputs).
+  MODE, CRATES         use test_mode for run-test and mode for run-clippy.
   CI_AFFECTED_DRY_RUN  print decisions/commands without invoking cargo.
 """
 import os
@@ -264,12 +264,19 @@ def dependents_closure(seeds, deps):
     return affected
 
 
-def emit(mode, test_crates, clippy_crates, disk_heavy, *, cache_lance=False):
+def affected_test_mode(crates, deps):
+    storage_consumers = dependents_closure({STORAGE}, deps)
+    return "subset" if storage_consumers.isdisjoint(crates) else "all"
+
+
+def emit(mode, test_crates, clippy_crates, disk_heavy, *, test_mode=None):
+    if test_mode is None:
+        test_mode = mode
     test_s = " ".join(sorted(test_crates))
     clippy_s = " ".join(sorted(clippy_crates))
     heavy_s = "true" if disk_heavy else "false"
-    cache_s = "true" if mode == "all" or cache_lance else "false"
-    print(f"[detect] mode={mode}")
+    cache_s = "true" if test_mode == "all" else "false"
+    print(f"[detect] mode={mode}, test_mode={test_mode}")
     print(f"[detect] test_crates=[{test_s}]")
     print(f"[detect] clippy_crates=[{clippy_s}]")
     print(f"[detect] disk_heavy={heavy_s}, cache_lance={cache_s}")
@@ -277,7 +284,7 @@ def emit(mode, test_crates, clippy_crates, disk_heavy, *, cache_lance=False):
     if gh_out:
         with open(gh_out, "a") as f:
             f.write(
-                f"mode={mode}\ntest_crates={test_s}\n"
+                f"mode={mode}\ntest_mode={test_mode}\ntest_crates={test_s}\n"
                 f"clippy_crates={clippy_s}\ndisk_heavy={heavy_s}\ncache_lance={cache_s}\n"
             )
 
@@ -325,8 +332,8 @@ def detect():
     heavy = sorted(test_crates & vendored_heavy_crates(dir2name, deps))
     if heavy:
         print(f"[detect] vendored-heavy test crates: {heavy} -> free disk first.")
-    cache_lance = not test_crates.isdisjoint(dependents_closure({STORAGE}, deps))
-    return emit("subset", test_crates, seeds, bool(heavy), cache_lance=cache_lance)
+    return emit("subset", test_crates, seeds, bool(heavy),
+                test_mode=affected_test_mode(test_crates, deps))
 
 
 def sh(cmd):
@@ -386,6 +393,8 @@ def self_test():
     assert {"static-flow-store", "sf-cli", "static-flow-backend"} <= consumers
     assert FRONTEND not in consumers
     assert consumers <= vendored_heavy_crates(dirs, graph)
+    assert affected_test_mode({"sf-cli", FRONTEND}, graph) == "all"
+    assert affected_test_mode({FRONTEND, "staticflow-pingora-gateway"}, graph) == "subset"
     workspace = tomllib.loads((REPO / ROOT_MANIFEST).read_text())["workspace"]
     engines = [REPO / "deps" / name for name in ("lance", "lancedb")]
     owners = set()

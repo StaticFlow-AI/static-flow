@@ -36,6 +36,7 @@ jobs:
     outputs:
       channel: ${{ steps.pin.outputs.channel }}
       mode: ${{ steps.detect.outputs.mode }}
+      test_mode: ${{ steps.detect.outputs.test_mode }}
       test_crates: ${{ steps.detect.outputs.test_crates }}
       clippy_crates: ${{ steps.detect.outputs.clippy_crates }}
       disk_heavy: ${{ steps.detect.outputs.disk_heavy }}
@@ -115,10 +116,10 @@ jobs:
           MODE: ${{ needs.changes.outputs.mode }}
           CRATES: ${{ needs.changes.outputs.clippy_crates }}
         run: python3 -B scripts/ci_affected.py run-clippy
-      - name: Test affected crates and their dependents
+      - name: Test first-party crates
         if: matrix.check == 'test'
         env:
-          MODE: ${{ needs.changes.outputs.mode }}
+          MODE: ${{ needs.changes.outputs.test_mode }}
           CRATES: ${{ needs.changes.outputs.test_crates }}
           RUSTC_WRAPPER: ${{ needs.changes.outputs.cache_lance == 'true' && format('{0}/scripts/ci_lance_cache.sh', github.workspace) || '' }}
           SCCACHE_GHA_ENABLED: "true"
