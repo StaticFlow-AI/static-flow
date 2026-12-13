@@ -88,16 +88,12 @@ Traffic path:
   → route split
 - `https://staticflow.cc` / `https://www.staticflow.cc` → Cloudflare
   orange-cloud → the same AWS Caddy origin `:443` → route split
-- Main Codex/Kiro LLM paths (`/v1/*`, `/cc/v1/*`, `/api/llm-gateway/*`,
-  `/api/kiro-gateway/*`, `/api/codex-gateway/*`, `/api/llm-access/*`)
-  → cloud `llm-access` `127.0.0.1:19080`
-- Codex image generation/edit paths (`/v1/images/{generations,edits}`,
-  `/api/{codex,llm}-gateway/[v1/]images/{generations,edits}`)
-  → cloud `llm-access-codex-image` `127.0.0.1:19082`
+- Kiro paths (`/v1/*`, `/cc/v1/*`, `/api/llm-gateway/*`,
+  `/api/kiro-gateway/*`, `/api/llm-access/*`) route to the cloud `llm-access`
+  service on `127.0.0.1:19080`. The stateless Responses endpoint accepts
+  JSON and SSE. Clients send the conversation history with each request.
 - Cursor/Grok gateway path (`/api/cursor-gateway/v1/*`, stripped to `/v1/*`)
   → cloud `llm-access-cursor` `127.0.0.1:19090`
-- Antigravity gateway path (`/api/antigravity-gateway/v1/*`, stripped to `/v1/*`)
-  → cloud `llm-access-antigravity` `127.0.0.1:19095`
 - Cloud loopback-only services (never exposed on public Caddy):
   - `llm-access-usage-worker` `127.0.0.1:19081` (journal consumer & usage queries)
   - `llm-access-opencode` `127.0.0.1:19085` (OpenCode decision gateway for Kiro Thinking Guard)
@@ -110,7 +106,7 @@ Traffic path:
 - Local operator console (`127.0.0.1:19191`) reaches cloud control planes via
   `pbmapper-llm-access-aws` (`:19182`), `pbmapper-llm-access-cursor-aws`
   (`:19183`), and SSH loopback tunnels for monitor (`:19092`), OAuth (`:19194`),
-  Antigravity (`:19195`), and OpenCode (`:19196`)
+  and OpenCode (`:19196`)
 
 Additional external Dario proxy:
 - A separate Azure VM runs Dario at `http://20.115.164.89:3456`.
@@ -124,9 +120,8 @@ Key rules:
 - Before any "publish online" / "release to production" action, classify the
   deployment plane first:
   - Cloud `llm-access*` on AWS for LLM/API paths (`/v1/*`, `/cc/v1/*`,
-    `/api/llm-gateway/*`, `/api/kiro-gateway/*`, `/api/codex-gateway/*`,
-    `/api/llm-access/*`, `/api/cursor-gateway/v1/*`,
-    `/api/antigravity-gateway/v1/*`, plus loopback OpenCode/image/worker/OAuth/monitor)
+    `/api/llm-gateway/*`, `/api/kiro-gateway/*`, `/api/llm-access/*`,
+    `/api/cursor-gateway/v1/*`, plus loopback OpenCode, worker, OAuth and monitor)
   - Local self-hosted StaticFlow behind Pingora for non-LLM site/backend/media paths
 - If the change only touches `llm-access*`, provider gateways, or operator
   console backend contracts, default the production release target to the
@@ -152,10 +147,8 @@ Key rules:
   unaffected service:
   - `scripts/release_llm_access_cloud_api_only.sh` (`llm-access.service`, `:19080`)
   - `scripts/release_llm_access_cloud_worker_only.sh` (`llm-access-usage-worker.service`, `:19081`)
-  - `scripts/release_llm_access_cloud_codex_image_only.sh` (`llm-access-codex-image.service`, `:19082`)
   - `scripts/release_llm_access_cloud_opencode_only.sh` (`llm-access-opencode.service`, `:19085`)
   - `scripts/release_llm_access_cloud_cursor_only.sh` (`llm-access-cursor.service`, `:19090`)
-  - `scripts/release_llm_access_cloud_antigravity_only.sh` (`llm-access-antigravity.service` `:19095` & `llm-access-oauth.service` `:19194`)
 - The usage worker now depends on the shared control JuiceFS mount, the
   dedicated usage JuiceFS mount, and the shared Neon config file
   `/mnt/llm-access/config/neon.env`. Do not reintroduce
@@ -170,7 +163,7 @@ Key rules:
   `apps/llm-access-frontend`). Do not eagerly fetch full
   `accounts`/`keys`/`groups` inventory on first paint when those pages only
   need summary/config/cache preview data. Key inventory belongs on
-  `/console/kiro/keys` and `/console/codex/keys`.
+  `/console/kiro/keys`, `/console/cursor/keys` and `/console/opencode/keys`.
 
 For full cloud/AWS/Valkey/JuiceFS/systemd details and emergency recovery, see
 `docs/ops-runbook.md` and `docs/llm-access-monitor.md`.
@@ -202,11 +195,9 @@ the active production path.
 | `pbmapper-llm-access-cursor-aws` | Subscribes cloud `llm-access-cursor` admin locally (`--full`) | `127.0.0.1:19183` |
 | `llm-access-monitor-aws` | SSH tunnel to cloud `llm-access-monitor` (`--full`) | `127.0.0.1:19092` |
 | `sf-llm-access-oauth-aws` | SSH tunnel to cloud `llm-access-oauth` (`--full`) | `127.0.0.1:19194` |
-| `sf-llm-access-antigravity-aws` | SSH tunnel to cloud `llm-access-antigravity` (`--full`) | `127.0.0.1:19195` |
 | `sf-llm-access-opencode-aws` | SSH tunnel to cloud `llm-access-opencode` (`--full`) | `127.0.0.1:19196` |
 | `sf-ai-review` | Local AI review backend for operator console (`--full`) | `127.0.0.1:19190` |
 | `sf-llm-access-frontend` | llm-access operations console Vite preview (`--full`) | `127.0.0.1:19191` |
 | `pbmapper-llm-access-frontend-aws` | Publishes the local console through the AWS relay (`--full`) | `127.0.0.1:19191` |
 | `pbmapper-home-ubuntu-aws` | Registers local SSH with active AWS cloud relay | configured in private env |
 | `pbmapper-codex-remote-aws` | Registers local Codex remote endpoint with active AWS cloud relay | configured in private env |
-| `antigravity-manager` | Optional local Antigravity Manager (`--with-antigravity`) | `127.0.0.1:8045` |

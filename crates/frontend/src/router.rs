@@ -335,26 +335,14 @@ pub enum Route {
     NotFound,
 }
 
-/// Default `/admin/{llm,kiro}-gateway*` routes are handoff pages into
-/// `deps/llm-access/apps/llm-access-frontend`. The legacy Yew admin modules are
-/// compiled and mounted only when built with `--features legacy-llm-admin` (or
-/// `STATICFLOW_ENABLE_LEGACY_LLM_ADMIN=1` via
-/// `scripts/build_frontend_selfhosted.sh`).
-macro_rules! migrated_llm_admin_route {
-    ($destination:expr, $workspace:expr, $legacy_component:path) => {{
-        #[cfg(feature = "legacy-llm-admin")]
-        {
-            if option_env!("STATICFLOW_ENABLE_LEGACY_LLM_ADMIN") != Some("0") {
-                return html! { <$legacy_component /> };
-            }
-        }
-        html! {
-            <pages::admin_llm_access_handoff::AdminLlmAccessHandoffPage
-                destination={$destination}
-                workspace={$workspace}
-            />
-        }
-    }};
+/// Retain historical bookmarks while handing off to the maintained console.
+fn gateway_console(destination: &'static str, workspace: &'static str) -> Html {
+    html! {
+        <pages::admin_llm_access_handoff::AdminLlmAccessHandoffPage
+            destination={destination}
+            workspace={workspace}
+        />
+    }
 }
 
 fn switch(route: Route) -> Html {
@@ -396,100 +384,28 @@ fn switch(route: Route) -> Html {
         Route::LlmAccess => html! { <pages::llm_access::LlmAccessPage /> },
         Route::LlmAccessUsage => html! { <pages::llm_access_usage::LlmAccessUsagePage /> },
         Route::LlmAccessQuotaStatus => {
-            html! { <pages::llm_access_quota_status::LlmAccessQuotaStatusPage /> }
+            html! { <pages::kiro_access::KiroAccessPage /> }
         },
         Route::KiroAccess => html! { <pages::kiro_access::KiroAccessPage /> },
         Route::Admin => html! { <pages::admin::AdminPage /> },
-        Route::AdminLlmGateway => migrated_llm_admin_route!(
-            "/console",
-            "LLM Gateway",
-            pages::admin_llm_gateway::AdminLlmGatewayPage
-        ),
-        Route::AdminLlmGatewayKeys => migrated_llm_admin_route!(
-            "/console/codex/keys",
-            "Codex Keys",
-            pages::admin_llm_gateway_keys::AdminLlmGatewayKeysPage
-        ),
-        Route::AdminLlmGatewayGroups => migrated_llm_admin_route!(
-            "/console/codex/groups",
-            "Codex 账号组",
-            pages::admin_llm_gateway_groups::AdminLlmGatewayGroupsPage
-        ),
-        Route::AdminLlmGatewayAccounts => migrated_llm_admin_route!(
-            "/console/codex/accounts",
-            "Codex 账号池",
-            pages::admin_llm_gateway_accounts::AdminLlmGatewayAccountsPage
-        ),
-        Route::AdminLlmGatewayUsage => migrated_llm_admin_route!(
-            "/console/usage/codex",
-            "Codex 用量",
-            pages::admin_llm_gateway_usage::AdminLlmGatewayUsagePage
-        ),
-        Route::AdminLlmGatewayJournal => migrated_llm_admin_route!(
-            "/console/journal",
-            "Usage Journal",
-            pages::admin_llm_gateway_journal::AdminLlmGatewayJournalPage
-        ),
-        Route::AdminLlmGatewayRequests => migrated_llm_admin_route!(
-            "/console/codex/requests",
-            "LLM 申请审核",
-            pages::admin_llm_gateway_requests::AdminLlmGatewayRequestsPage
-        ),
-        Route::AdminLlmGatewaySettings => migrated_llm_admin_route!(
-            "/console/system/runtime",
-            "llm-access 运行时配置",
-            pages::admin_llm_gateway_settings::AdminLlmGatewaySettingsPage
-        ),
-        Route::AdminLlmGatewayMonitor => migrated_llm_admin_route!(
-            "/console/observability",
-            "LLM 运行监控",
-            pages::admin_llm_gateway_monitor::AdminLlmGatewayMonitorPage
-        ),
-        Route::AdminLlmGatewayModeration => migrated_llm_admin_route!(
-            "/console/policy/moderation",
-            "LLM 审核策略",
-            pages::admin_moderation::AdminModerationPage
-        ),
-        Route::AdminKiroGateway => migrated_llm_admin_route!(
-            "/console/kiro/runtime",
-            "Kiro Gateway",
-            pages::admin_kiro_gateway::AdminKiroGatewayPage
-        ),
-        Route::AdminKiroGatewayAccountsManage => migrated_llm_admin_route!(
-            "/console/kiro/accounts",
-            "Kiro 账号池",
-            pages::admin_kiro_gateway_accounts::AdminKiroGatewayAccountsPage
-        ),
-        Route::AdminKiroGatewayKeys => migrated_llm_admin_route!(
-            "/console/kiro/keys",
-            "Kiro Keys",
-            pages::admin_kiro_gateway_keys::AdminKiroGatewayKeysPage
-        ),
-        Route::AdminKiroGatewayModels => migrated_llm_admin_route!(
-            "/console/kiro/models",
-            "Kiro 模型目录",
-            pages::admin_kiro_gateway_models::AdminKiroGatewayModelsPage
-        ),
-        Route::AdminKiroGatewayGroups => migrated_llm_admin_route!(
-            "/console/kiro/groups",
-            "Kiro 账号组",
-            pages::admin_kiro_gateway_groups::AdminKiroGatewayGroupsPage
-        ),
-        Route::AdminKiroGatewayUsage => migrated_llm_admin_route!(
-            "/console/usage/kiro",
-            "Kiro 用量",
-            pages::admin_kiro_gateway_usage::AdminKiroGatewayUsagePage
-        ),
-        Route::AdminKiroAnthropicUpstreams => migrated_llm_admin_route!(
-            "/console/kiro/upstreams",
-            "Anthropic 上游通道",
-            pages::admin_kiro_anthropic_upstreams::AdminKiroAnthropicUpstreamsPage
-        ),
-        Route::AdminKiroAccountStatus => migrated_llm_admin_route!(
-            "/console/kiro/health",
-            "Kiro 账号健康",
-            pages::admin_kiro_account_status::AdminKiroAccountStatusPage
-        ),
+        Route::AdminLlmGateway => gateway_console("/console","LLM Gateway"),
+        Route::AdminLlmGatewayKeys => gateway_console("/console/kiro/keys","Kiro Keys"),
+        Route::AdminLlmGatewayGroups => gateway_console("/console/kiro/groups","Kiro 账号组"),
+        Route::AdminLlmGatewayAccounts => gateway_console("/console/kiro/accounts","Kiro 账号池"),
+        Route::AdminLlmGatewayUsage => gateway_console("/console/usage/kiro","Kiro 用量"),
+        Route::AdminLlmGatewayJournal => gateway_console("/console/journal","Usage Journal"),
+        Route::AdminLlmGatewayRequests => gateway_console("/console/requests","LLM 申请审核"),
+        Route::AdminLlmGatewaySettings => gateway_console("/console/system/runtime","llm-access 运行时配置"),
+        Route::AdminLlmGatewayMonitor => gateway_console("/console/observability","LLM 运行监控"),
+        Route::AdminLlmGatewayModeration => gateway_console("/console/policy/moderation","LLM 审核策略"),
+        Route::AdminKiroGateway => gateway_console("/console/kiro/runtime","Kiro Gateway"),
+        Route::AdminKiroGatewayAccountsManage => gateway_console("/console/kiro/accounts","Kiro 账号池"),
+        Route::AdminKiroGatewayKeys => gateway_console("/console/kiro/keys","Kiro Keys"),
+        Route::AdminKiroGatewayModels => gateway_console("/console/kiro/models","Kiro 模型目录"),
+        Route::AdminKiroGatewayGroups => gateway_console("/console/kiro/groups","Kiro 账号组"),
+        Route::AdminKiroGatewayUsage => gateway_console("/console/usage/kiro","Kiro 用量"),
+        Route::AdminKiroAnthropicUpstreams => gateway_console("/console/kiro/upstreams","Anthropic 上游通道"),
+        Route::AdminKiroAccountStatus => gateway_console("/console/kiro/health","Kiro 账号健康"),
         Route::AdminCommentRuns {
             task_id,
         } => {

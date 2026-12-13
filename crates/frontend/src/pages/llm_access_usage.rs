@@ -12,6 +12,7 @@ use crate::{
     pages::llm_access_shared::{
         first_token_latency_color, format_latency_ms, format_ms, format_number_i64,
         format_number_u64, token_usage_missing_label, total_latency_color, usage_error_summary,
+        PendingFetch,
     },
     router::Route,
 };
@@ -115,7 +116,9 @@ pub fn llm_access_usage_page() -> Html {
     let show_key = use_state(|| false);
     let active_time_range = use_state(|| PUBLIC_USAGE_TIME_RANGE_ALL.to_string());
 
+    let pending = use_mut_ref(PendingFetch::default);
     let perform_lookup = {
+        let pending = pending.clone();
         let active_key = active_key.clone();
         let active_time_range = active_time_range.clone();
         let lookup = lookup.clone();
@@ -123,12 +126,7 @@ pub fn llm_access_usage_page() -> Html {
         let error = error.clone();
         let current_page = current_page.clone();
         Callback::from(
-            move |(api_key, page, clear_existing, time_range_override): (
-                String,
-                usize,
-                bool,
-                Option<String>,
-            )| {
+            move |(api_key, page, time_range_override): (String, usize, Option<String>)| {
                 let trimmed = api_key.trim().to_string();
                 if trimmed.is_empty() {
                     error.set(Some("请输入要查询的 key".to_string()));
@@ -139,9 +137,7 @@ pub fn llm_access_usage_page() -> Html {
                     time_range_override.unwrap_or_else(|| (*active_time_range).clone());
                 let (start_ms, end_ms) = public_usage_time_range_bounds(&selected_time_range);
 
-                if clear_existing {
-                    lookup.set(None);
-                }
+                lookup.set(None);
                 active_key.set(Some(trimmed.clone()));
                 active_time_range.set(selected_time_range);
                 current_page.set(page);
@@ -151,31 +147,48 @@ pub fn llm_access_usage_page() -> Html {
                 let lookup = lookup.clone();
                 let loading = loading.clone();
                 let error = error.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    let request = PublicLlmGatewayUsageLookupRequest {
-                        api_key: trimmed,
-                        limit: Some(PUBLIC_USAGE_PAGE_LIMIT),
-                        offset: Some(
-                            (page.saturating_sub(1)).saturating_mul(PUBLIC_USAGE_PAGE_LIMIT),
-                        ),
-                        start_ms,
-                        end_ms,
-                    };
-                    match fetch_public_llm_gateway_usage(&request).await {
-                        Ok(response) => lookup.set(Some(response)),
-                        Err(err) => error.set(Some(normalize_public_lookup_error(&err))),
-                    }
-                    loading.set(false);
-                });
+                let request = PublicLlmGatewayUsageLookupRequest {
+                    api_key: trimmed,
+                    limit: Some(PUBLIC_USAGE_PAGE_LIMIT),
+                    offset: Some(page.saturating_sub(1).saturating_mul(PUBLIC_USAGE_PAGE_LIMIT)),
+                    start_ms,
+                    end_ms,
+                };
+                pending.borrow_mut().start(
+                    move |signal| fetch_public_llm_gateway_usage(request, signal),
+                    move |result| {
+                        match result {
+                            Ok(response) => lookup.set(Some(response)),
+                            Err(err) => error.set(Some(normalize_public_lookup_error(&err))),
+                        }
+                        loading.set(false);
+                    },
+                );
             },
         )
+    };
+
+    let edit_key = {
+        let key_input = key_input.clone();
+        let active_key = active_key.clone();
+        let loading = loading.clone();
+        let error = error.clone();
+        let lookup = lookup.clone();
+        Callback::from(move |event: InputEvent| {
+            pending.borrow_mut().cancel();
+            active_key.set(None);
+            lookup.set(None);
+            error.set(None);
+            loading.set(false);
+            key_input.set(event.target_unchecked_into::<HtmlInputElement>().value());
+        })
     };
 
     let on_submit = {
         let key_input = key_input.clone();
         let perform_lookup = perform_lookup.clone();
         Callback::from(move |_| {
-            perform_lookup.emit(((*key_input).clone(), 1, true, None));
+            perform_lookup.emit(((*key_input).clone(), 1, None));
         })
     };
 
@@ -199,7 +212,7 @@ pub fn llm_access_usage_page() -> Html {
         let perform_lookup = perform_lookup.clone();
         Callback::from(move |page: usize| {
             if let Some(api_key) = (*active_key).clone() {
-                perform_lookup.emit((api_key, page, false, None));
+                perform_lookup.emit((api_key, page, None));
             }
         })
     };
@@ -210,7 +223,7 @@ pub fn llm_access_usage_page() -> Html {
         let perform_lookup = perform_lookup.clone();
         Callback::from(move |_| {
             if let Some(api_key) = (*active_key).clone() {
-                perform_lookup.emit((api_key, *current_page, false, None));
+                perform_lookup.emit((api_key, *current_page, None));
             }
         })
     };
@@ -224,7 +237,7 @@ pub fn llm_access_usage_page() -> Html {
             let selected = event.target_unchecked_into::<HtmlSelectElement>().value();
             active_time_range.set(selected.clone());
             if let Some(api_key) = (*active_key).clone() {
-                perform_lookup.emit((api_key, 1, false, Some(selected)));
+                perform_lookup.emit((api_key, 1, Some(selected)));
             } else {
                 lookup.set(None);
             }
@@ -238,29 +251,29 @@ pub fn llm_access_usage_page() -> Html {
     });
 
     html! {
-        <div class={classes!("mt-8", "space-y-6")}>
+        <main class="mx-auto max-w-6xl space-y-6 px-4 py-10 sm:px-6">
             <section class={classes!("rounded-lg", "border", "border-[var(--border)]", "bg-[var(--surface)]", "p-5")}>
                 <div class={classes!("flex", "items-start", "justify-between", "gap-4", "flex-wrap")}>
                     <div class={classes!("max-w-3xl")}>
                         <div class={classes!("flex", "items-center", "gap-3", "flex-wrap")}>
                             <h1 class={classes!("m-0", "font-mono", "text-xl", "font-bold", "text-[var(--text)]")}>
-                                { "Key Usage Lookup" }
+                                { "密钥用量" }
                             </h1>
                             <span class={classes!("rounded-full", "bg-[var(--surface-alt)]", "px-2.5", "py-0.5", "font-mono", "text-[11px]", "font-semibold", "text-[var(--muted)]")}>
                                 { "公开查询页" }
                             </span>
                         </div>
                         <p class={classes!("mt-3", "mb-0", "max-w-3xl", "text-sm", "leading-7", "text-[var(--muted)]")}>
-                            { "输入你的 gateway key 后，可以查看该 key 的总额度、分页 usage 日志，以及最近 24 小时 token 用量趋势。" }
+                            { "输入密钥，查看剩余额度、最近 24 小时的用量趋势和逐条请求记录。" }
                         </p>
                     </div>
                     <div class={classes!("flex", "items-center", "gap-2", "flex-wrap")}>
                         <Link<Route> to={Route::LlmAccess} classes={classes!("btn-terminal")}>
-                            <i class="fas fa-arrow-left"></i>
-                            { "返回 LLM Access" }
+                            <i aria-hidden="true" class="fas fa-arrow-left"></i>
+                            { "密钥与接入" }
                         </Link<Route>>
                         <Link<Route> to={Route::LlmAccessGuide} classes={classes!("btn-terminal")}>
-                            <i class="fas fa-book"></i>
+                            <i aria-hidden="true" class="fas fa-book"></i>
                             { "接入帮助" }
                         </Link<Route>>
                     </div>
@@ -273,13 +286,8 @@ pub fn llm_access_usage_page() -> Html {
                             class={classes!("min-w-0", "flex-1", "rounded-lg", "border", "border-[var(--border)]", "bg-[var(--surface)]", "px-3", "py-3", "font-mono", "text-sm", "text-[var(--text)]")}
                             placeholder="sfk_..."
                             value={(*key_input).clone()}
-                            oninput={{
-                                let key_input = key_input.clone();
-                                Callback::from(move |event: InputEvent| {
-                                    let value = event.target_unchecked_into::<HtmlInputElement>().value();
-                                    key_input.set(value);
-                                })
-                            }}
+                            oninput={edit_key}
+                            aria-label="查询密钥"
                             onkeydown={on_keydown}
                             autocomplete="off"
                             autocapitalize="off"
@@ -295,7 +303,7 @@ pub fn llm_access_usage_page() -> Html {
                             title={if *show_key { "隐藏" } else { "显示" }}
                             aria-label={if *show_key { "隐藏" } else { "显示" }}
                         >
-                            <i class={classes!("fas", if *show_key { "fa-eye-slash" } else { "fa-eye" })}></i>
+                            <i aria-hidden="true" class={classes!("fas", if *show_key { "fa-eye-slash" } else { "fa-eye" })}></i>
                         </button>
                     </div>
                     <label class={classes!("text-sm")}>
@@ -317,16 +325,17 @@ pub fn llm_access_usage_page() -> Html {
                             onclick={on_submit_click}
                             disabled={*loading}
                         >
-                            <i class={classes!("fas", if *loading { "fa-spinner animate-spin" } else { "fa-magnifying-glass" })}></i>
+                            <i aria-hidden="true" class={classes!("fas", if *loading { "fa-spinner animate-spin" } else { "fa-magnifying-glass" })}></i>
                             { "查询" }
                         </button>
                         <button
                             type="button"
                             class={classes!("btn-terminal")}
                             onclick={on_refresh}
+                            aria-label="刷新用量"
                             disabled={*loading || (*active_key).is_none()}
                         >
-                            <i class={classes!("fas", "fa-rotate-right")}></i>
+                            <i aria-hidden="true" class={classes!("fas", "fa-rotate-right")}></i>
                         </button>
                     </div>
                 </div>
@@ -338,7 +347,7 @@ pub fn llm_access_usage_page() -> Html {
                 }
             </section>
 
-            if let Some(response) = (*lookup).clone() {
+            if let Some(response) = (*lookup).as_ref() {
                 <section class={classes!("grid", "gap-4", "lg:grid-cols-4")}>
                     <article class={classes!("rounded-lg", "border", "border-[var(--border)]", "bg-[var(--surface)]", "p-4")}>
                         <div class={classes!("font-mono", "text-[11px]", "uppercase", "tracking-widest", "text-[var(--muted)]")}>{ "Key" }</div>
@@ -388,7 +397,7 @@ pub fn llm_access_usage_page() -> Html {
                     <div class={classes!("flex", "items-start", "justify-between", "gap-3", "flex-wrap")}>
                         <div>
                             <h2 class={classes!("m-0", "font-mono", "text-base", "font-bold", "text-[var(--text)]")}>
-                                { "Usage 日志" }
+                                { "请求记录" }
                             </h2>
                             <p class={classes!("mt-2", "mb-0", "text-sm", "text-[var(--muted)]")}>
                                 { format!("{} · 共 {} 条，当前第 {} 页", public_usage_time_range_label(&active_time_range), response.total, *current_page) }
@@ -443,13 +452,20 @@ pub fn llm_access_usage_page() -> Html {
                                 </thead>
                                 <tbody>
                                     { for response.events.iter().map(|event| {
+                                        let protocol = match event.endpoint.rsplit('/').next() {
+                                            Some("responses") => "Responses",
+                                            Some("messages") => "Messages",
+                                            Some("count_tokens") => "Token 计数",
+                                            Some("models") => "模型列表",
+                                            _ => event.endpoint.as_str(),
+                                        };
                                         let latency_color = total_latency_color(event.latency_ms);
                                         let first_token = event.first_sse_write_ms.map(|first_ms| {
                                             let first_ms = first_ms.max(0);
                                             (first_ms, first_token_latency_color(first_ms))
                                         });
                                         let session_blocked = event.session_blocked;
-                                        // Codex image generation events carry a (possibly zero) image
+                                        // Historical image events carry a (possibly zero) image
                                         // count and hit the `/v1/images/...` endpoints; surface them
                                         // distinctly from token traffic.
                                         let image_count = event.response_image_count;
@@ -498,9 +514,11 @@ pub fn llm_access_usage_page() -> Html {
                                                             { event.request_method.clone() }
                                                         </span>
                                                         <div class={classes!("min-w-0", "flex-1")}>
-                                                            <div class={classes!("truncate")} title={event.request_url.clone()}>{ event.request_url.clone() }</div>
+                                                            <div class={classes!("truncate")} title={event.request_url.clone()}>
+                                                                { if event.request_url.is_empty() { &event.endpoint } else { &event.request_url } }
+                                                            </div>
                                                             <div class={classes!("mt-1", "font-mono", "text-xs", "text-[var(--muted)]")}>
-                                                                { format!("upstream {}", event.endpoint) }
+                                                                { protocol }
                                                             </div>
                                                         </div>
                                                     </div>
@@ -549,7 +567,7 @@ pub fn llm_access_usage_page() -> Html {
                                                     </div>
                                                     if session_blocked {
                                                         <div class={classes!("mt-2")}>
-                                                            <span class={classes!("codex-session-blocked-badge", "inline-flex", "items-center", "gap-1", "rounded-md", "px-2", "py-1", "text-[11px]", "font-semibold", "tracking-[0.04em]")}>
+                                                            <span class={classes!("session-blocked-badge", "inline-flex", "items-center", "gap-1", "rounded-md", "px-2", "py-1", "text-[11px]", "font-semibold", "tracking-[0.04em]")}>
                                                                 <span aria-hidden="true">{ "⊘" }</span>
                                                                 {
                                                                     match event.error_class.as_deref() {
@@ -613,9 +631,9 @@ pub fn llm_access_usage_page() -> Html {
                 </section>
             } else if *loading {
                 <section class={classes!("rounded-lg", "border", "border-[var(--border)]", "bg-[var(--surface)]", "px-5", "py-12", "text-center", "font-mono", "text-sm", "text-[var(--muted)]")}>
-                    { "> loading usage..." }
+                    { "正在查询用量…" }
                 </section>
             }
-        </div>
+        </main>
     }
 }

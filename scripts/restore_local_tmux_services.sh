@@ -16,18 +16,14 @@ LLM_ACCESS_FRONTEND_DIR="${LLM_ACCESS_FRONTEND_DIR:-$ROOT_DIR/deps/llm-access/ap
 LLM_ACCESS_FRONTEND_SERVICE_KEY="${LLM_ACCESS_FRONTEND_SERVICE_KEY:-ai-review-ui}"
 LLM_ACCESS_MONITOR_TUNNEL_SCRIPT="${LLM_ACCESS_MONITOR_TUNNEL_SCRIPT:-$ROOT_DIR/scripts/start_llm_access_monitor_tunnel.sh}"
 LLM_ACCESS_OAUTH_TUNNEL_SCRIPT="${LLM_ACCESS_OAUTH_TUNNEL_SCRIPT:-$ROOT_DIR/.local/llm-access-oauth-aws-tunnel.sh}"
-LLM_ACCESS_ANTIGRAVITY_TUNNEL_SCRIPT="${LLM_ACCESS_ANTIGRAVITY_TUNNEL_SCRIPT:-$ROOT_DIR/scripts/start_llm_access_antigravity_tunnel.sh}"
 LLM_ACCESS_OPENCODE_TUNNEL_SCRIPT="${LLM_ACCESS_OPENCODE_TUNNEL_SCRIPT:-$ROOT_DIR/scripts/start_llm_access_opencode_tunnel.sh}"
 LLM_ACCESS_CURSOR_PBMAPPER_ENV_FILE="${LLM_ACCESS_CURSOR_PBMAPPER_ENV_FILE:-$ROOT_DIR/.local/pbmapper/llm-access-cursor.env}"
-ANTIGRAVITY_DIR="${ANTIGRAVITY_DIR:-$ROOT_DIR/deps/AntigravityManager}"
-ANTIGRAVITY_CONFIG_FILE="${ANTIGRAVITY_CONFIG_FILE:-$HOME/.antigravity-agent/gui_config.json}"
 MEDIA_ROOT="${MEDIA_ROOT:-/mnt/e/videos/static}"
 HOME_PBMAPPER_SERVER="${HOME_PBMAPPER_SERVER:-ackingliu.top:7666}"
 
 DRY_RUN=0
 STRICT_READINESS=0
 FULL_RECOVERY=0
-WITH_ANTIGRAVITY=0
 WITH_LLM_ACCESS_FRONTEND=0
 ONLY_STATUS=0
 
@@ -40,7 +36,7 @@ usage() {
   cat <<'EOF'
 Usage:
   ./scripts/restore_local_tmux_services.sh [--dry-run] [--strict] [--full]
-  ./scripts/restore_local_tmux_services.sh [--with-antigravity] [--with-llm-access-frontend]
+  ./scripts/restore_local_tmux_services.sh [--with-llm-access-frontend]
   ./scripts/restore_local_tmux_services.sh status
 
 Restores the local tmux-supervised service set after a reboot:
@@ -53,8 +49,6 @@ Restores the local tmux-supervised service set after a reboot:
   - llm-access-monitor-aws (when the frontend stack is enabled)
 
 Optional services:
-  --with-antigravity starts Antigravity Manager and verifies its authenticated API.
-    This is no longer part of the default local stack.
   --with-llm-access-frontend starts the Cursor admin subscription, sf-ai-review,
   sf-llm-access-frontend, and pbmapper-llm-access-frontend-aws.
   --with-ai-review is retained as an alias for the same combined frontend stack.
@@ -80,10 +74,6 @@ while [[ $# -gt 0 ]]; do
     --full)
       FULL_RECOVERY=1
       WITH_LLM_ACCESS_FRONTEND=1
-      shift
-      ;;
-    --with-antigravity)
-      WITH_ANTIGRAVITY=1
       shift
       ;;
     --with-ai-review|--with-llm-access-frontend)
@@ -132,7 +122,7 @@ ensure_node_toolchain() {
     source "$NVM_DIR/nvm.sh"
     nvm use --silent default >/dev/null
   fi
-  node_toolchain_supported || fail "Antigravity Manager requires Node >=22.14 and npm >=10"
+  node_toolchain_supported || fail "The llm-access console requires Node >=22.14 and npm >=10"
 }
 
 session_exists() {
@@ -210,7 +200,7 @@ wait_tcp() {
 
 print_status() {
   log "tmux sessions"
-  tmux list-sessions 2>/dev/null | grep -E '^(sf-|pbmapper-|antigravity-manager)' || true
+  tmux list-sessions 2>/dev/null | grep -E '^(sf-|pbmapper-)' || true
   log "listening ports"
   ss -ltnp 2>/dev/null | grep -E ':(8045|19092|19182|19183|19190|19191|19194|19195|19196|39080|39081|39085|39180)\b' || true
 }
@@ -295,74 +285,6 @@ start_pbmapper_home_ubuntu() {
   start_tmux "pbmapper-home-ubuntu-aws" "$cmd"
 }
 
-antigravity_port() {
-  jq -er '
-    (.proxy.port // 8045)
-    | if type == "number" and . >= 1 and . <= 65535 then . else error("invalid proxy port") end
-  ' "$ANTIGRAVITY_CONFIG_FILE"
-}
-
-antigravity_ready() {
-  local api_key
-  local port
-
-  [[ -f "$ANTIGRAVITY_CONFIG_FILE" ]] || return 1
-  port="$(antigravity_port)" || return 1
-  api_key="$(jq -er '.proxy.api_key | select(type == "string" and length > 0)' "$ANTIGRAVITY_CONFIG_FILE")" || return 1
-
-  curl -fsS --connect-timeout 1 --max-time 3 \
-    --header @<(printf 'Authorization: Bearer %s\n' "$api_key") \
-    "http://127.0.0.1:${port}/v1/models" >/dev/null 2>&1
-}
-
-wait_antigravity() {
-  local attempts="${1:-120}"
-  local port
-
-  if [[ "$DRY_RUN" == "1" ]]; then
-    return
-  fi
-
-  port="$(antigravity_port)"
-  for _ in $(seq 1 "$attempts"); do
-    if antigravity_ready; then
-      log "ready antigravity-manager: 127.0.0.1:$port"
-      return
-    fi
-    sleep 0.5
-  done
-  readiness_failure "antigravity-manager did not become ready: 127.0.0.1:$port"
-}
-
-start_antigravity() {
-  local cmd
-  local port
-
-  [[ -d "$ANTIGRAVITY_DIR" ]] || fail "missing Antigravity Manager checkout: $ANTIGRAVITY_DIR"
-  [[ -f "$ANTIGRAVITY_CONFIG_FILE" ]] || fail "missing Antigravity Manager config: $ANTIGRAVITY_CONFIG_FILE"
-  [[ -d "$ANTIGRAVITY_DIR/node_modules" ]] || fail "missing Antigravity Manager node_modules: $ANTIGRAVITY_DIR/node_modules"
-  jq -e '.proxy.auto_start == true' "$ANTIGRAVITY_CONFIG_FILE" >/dev/null \
-    || fail "Antigravity Manager proxy.auto_start must be true"
-  ANTIGRAVITY_DIR="$ANTIGRAVITY_DIR" "$ROOT_DIR/scripts/start_antigravity_manager.sh" --check
-  port="$(antigravity_port)"
-
-  if [[ "$DRY_RUN" != "1" ]] && antigravity_ready; then
-    if ! session_exists "antigravity-manager"; then
-      warn "Antigravity Manager is ready on port $port but its tmux session is absent; leaving it untouched"
-    else
-      log "skip antigravity-manager: service is already ready"
-    fi
-    return
-  fi
-  if [[ "$DRY_RUN" != "1" ]] && port_listening "$port" && ! session_exists "antigravity-manager"; then
-    fail "127.0.0.1:$port is occupied but Antigravity Manager is not healthy"
-  fi
-
-  cmd="cd $(q "$ROOT_DIR") && export PATH=$(q "$PATH") && ANTIGRAVITY_DIR=$(q "$ANTIGRAVITY_DIR") exec ./scripts/start_antigravity_manager.sh"
-  start_tmux "antigravity-manager" "$cmd"
-  wait_antigravity 120
-}
-
 start_llm_access_monitor_tunnel() {
   [[ -x "$LLM_ACCESS_MONITOR_TUNNEL_SCRIPT" ]] || fail "missing monitor tunnel script: $LLM_ACCESS_MONITOR_TUNNEL_SCRIPT"
   start_tmux "llm-access-monitor-aws" "exec $(q "$LLM_ACCESS_MONITOR_TUNNEL_SCRIPT")"
@@ -373,12 +295,6 @@ start_llm_access_oauth_tunnel() {
   [[ -x "$LLM_ACCESS_OAUTH_TUNNEL_SCRIPT" ]] || fail "missing OAuth tunnel script: $LLM_ACCESS_OAUTH_TUNNEL_SCRIPT"
   start_tmux "sf-llm-access-oauth-aws" "exec $(q "$LLM_ACCESS_OAUTH_TUNNEL_SCRIPT")"
   wait_http "llm-access-oauth" "http://127.0.0.1:19194/" 20
-}
-
-start_llm_access_antigravity_tunnel() {
-  [[ -x "$LLM_ACCESS_ANTIGRAVITY_TUNNEL_SCRIPT" ]] || fail "missing Antigravity tunnel script: $LLM_ACCESS_ANTIGRAVITY_TUNNEL_SCRIPT"
-  start_tmux "sf-llm-access-antigravity-aws" "exec $(q "$LLM_ACCESS_ANTIGRAVITY_TUNNEL_SCRIPT")"
-  wait_http "llm-access-antigravity" "http://127.0.0.1:19195/healthz" 20
 }
 
 start_llm_access_opencode_tunnel() {
@@ -401,10 +317,9 @@ start_llm_access_frontend_stack() {
   start_pbmapper_llm_access_cursor
   start_llm_access_monitor_tunnel
   start_llm_access_oauth_tunnel
-  start_llm_access_antigravity_tunnel
   start_llm_access_opencode_tunnel
-  api_cmd="cd $(q "$ROOT_DIR") && if [[ -f $(q "$ANTIGRAVITY_CONFIG_FILE") ]]; then export ANTIGRAVITY_MANAGER_API_KEY=\$(jq -r '.proxy.api_key // .api_key // empty' $(q "$ANTIGRAVITY_CONFIG_FILE")); fi && exec $(q "$AI_REVIEW_START_SCRIPT") $(q "$AI_REVIEW_ENV_FILE") $(q "$AI_REVIEW_BIN") serve --bind 127.0.0.1:19190"
-  ui_cmd="cd $(q "$LLM_ACCESS_FRONTEND_DIR") && export PATH=$(q "$PATH") LLM_ACCESS_ADMIN_TARGET=http://127.0.0.1:19182 LLM_ACCESS_CURSOR_ADMIN_TARGET=http://127.0.0.1:19183 LLM_ACCESS_ANTIGRAVITY_ADMIN_TARGET=http://127.0.0.1:19195 LLM_ACCESS_OPENCODE_ADMIN_TARGET=http://127.0.0.1:19196 && pnpm build && exec pnpm preview"
+  api_cmd="cd $(q "$ROOT_DIR") && exec $(q "$AI_REVIEW_START_SCRIPT") $(q "$AI_REVIEW_ENV_FILE") $(q "$AI_REVIEW_BIN") serve --bind 127.0.0.1:19190"
+  ui_cmd="cd $(q "$LLM_ACCESS_FRONTEND_DIR") && export PATH=$(q "$PATH") LLM_ACCESS_ADMIN_TARGET=http://127.0.0.1:19182 LLM_ACCESS_CURSOR_ADMIN_TARGET=http://127.0.0.1:19183 LLM_ACCESS_OPENCODE_ADMIN_TARGET=http://127.0.0.1:19196 && pnpm build && exec pnpm preview"
   pbmapper_cmd="cd $(q "$ROOT_DIR") && set -a && . .local/pbmapper/sf-backend.env && set +a && SERVICE_KEY=$(q "$LLM_ACCESS_FRONTEND_SERVICE_KEY") && LOCAL_ADDR=127.0.0.1:19191 && exec pb-mapper register tcp --key \"\$SERVICE_KEY\" --addr \"\$LOCAL_ADDR\""
 
   start_tmux "sf-ai-review" "$api_cmd"
@@ -418,9 +333,6 @@ start_llm_access_frontend_stack() {
 verify_full_recovery() {
   wait_http "gateway-health" "http://127.0.0.1:39180/api/healthz" 20
   wait_http "llm-access-page" "http://127.0.0.1:39180/llm-access" 20
-  if [[ "$WITH_ANTIGRAVITY" == "1" ]]; then
-    wait_antigravity 20
-  fi
   wait_http "sf-ai-review" "http://127.0.0.1:19190/api/ai-review/health" 20
   wait_http "sf-llm-access-frontend" "http://127.0.0.1:19191/console" 20
   wait_http "llm-access-oauth" "http://127.0.0.1:19194/" 20
@@ -444,14 +356,6 @@ main() {
   start_pbmapper_sf_backend
   start_pbmapper_llm_access
   start_pbmapper_home_ubuntu
-
-  if [[ "$WITH_ANTIGRAVITY" == "1" ]]; then
-    require_command git
-    ensure_node_toolchain
-    start_antigravity
-  else
-    log "skip Antigravity Manager: not part of the default stack; use --with-antigravity to restore it"
-  fi
 
   if [[ "$WITH_LLM_ACCESS_FRONTEND" == "1" ]]; then
     ensure_node_toolchain

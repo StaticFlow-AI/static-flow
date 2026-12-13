@@ -60,6 +60,9 @@ across the selected packages. Each command selects `static-flow-lance`,
 features. Keep the same target directory, toolchain, target, profile and
 flags. Tests, Clippy and release builds can need their own artifacts.
 Changing engine source or enabled features also requires recompilation.
+The storage crate requests the same Zstd defaults as Pingora. This keeps
+Arrow IPC compression features stable when moving between a host build
+and a workspace build. Removing that dependency changes the storage graph.
 The library and its dependencies are cached by Cargo as a set of Rust
 libraries. Keep the build directory intact. Development builds retain
 incremental compilation for workspace code. External packages, including
@@ -161,12 +164,12 @@ Pass the previous main SHA as `base_sha` for change selection. An empty input
 requests a full run. Verify the workflow name, SHA and results. Never dispatch
 `deploy.yml` without separate release authorization.
 
-## Private workspace
+## llm-access integration
 
-Until the owner confirms private Actions capacity is restored, follow
-`deps/llm-access/AGENTS.md`. Review correctness, security, HTTP contracts,
-failure behavior and tests locally. Resolve findings, run all local gates,
-fetch the default branch and check for divergence. Use direct `main` with
-hosted CI skipped only when publication is authorized. Verify the remote tip
-before recording the child commit here. A parent status alone cannot establish
-the state of a child checkout.
+The [llm-access repository](https://github.com/acking-you/llm-access) is public.
+Initialize it separately with `git submodule update --init deps/llm-access`
+when editing the Rust providers or React console. Read its `AGENTS.md`.
+Verify both sides of the HTTP contract. Run its Rust and console checks,
+then publish the authorized child commit to `main`. Confirm that the remote
+tip matches and Linux CI passes at that SHA. Only then update the parent
+gitlink and follow the CI-only procedure above when requested.

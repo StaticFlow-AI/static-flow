@@ -7332,26 +7332,23 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "futures",
- "gray_matter",
  "image",
  "lofty",
- "rand 0.8.5",
  "regex",
- "resvg",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "static-flow-embedding",
+ "static-flow-import",
  "static-flow-lance",
  "static-flow-shared",
  "static-flow-store",
+ "static-flow-table-admin",
  "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "url",
- "walkdir",
 ]
 
 [[package]]
@@ -7625,6 +7622,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "static-flow-access-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "static-flow-backend"
 version = "0.1.0"
 dependencies = [
@@ -7638,36 +7642,49 @@ dependencies = [
  "bytes",
  "chrono",
  "dashmap",
- "flate2",
  "futures-util",
- "hex",
- "maxminddb",
  "memory-stats",
  "parking_lot",
  "pulldown-cmark 0.13.6",
- "rand 0.8.5",
  "reqwest",
  "rusqlite",
  "rustc-demangle",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "static-flow-email",
+ "static-flow-gateway-client",
+ "static-flow-geoip",
  "static-flow-media-types",
  "static-flow-runtime",
  "static-flow-shared",
  "static-flow-store",
+ "static-flow-workers",
  "tempfile",
  "tokio",
  "tower 0.4.13",
  "tower-http 0.5.2",
  "tracing",
- "url",
  "urlencoding",
  "uuid",
  "wiremock",
- "xxhash-rust",
- "zstd 0.13.3",
+]
+
+[[package]]
+name = "static-flow-content-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "chrono",
+ "futures",
+ "serde",
+ "serde_json",
+ "static-flow-embedding",
+ "static-flow-lance",
+ "static-flow-shared",
+ "static-flow-table-maintenance",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -7704,6 +7721,7 @@ dependencies = [
  "pulldown-cmark 0.13.6",
  "serde",
  "serde_json",
+ "static-flow-access-contracts",
  "static-flow-media-types",
  "static-flow-shared",
  "urlencoding",
@@ -7712,6 +7730,81 @@ dependencies = [
  "web-sys",
  "yew",
  "yew-router",
+]
+
+[[package]]
+name = "static-flow-gateway-archive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "fs2",
+ "futures",
+ "serde",
+ "serde_json",
+ "static-flow-lance",
+ "static-flow-table-maintenance",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "static-flow-gateway-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
+name = "static-flow-geoip"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "maxminddb",
+ "parking_lot",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "static-flow-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gray_matter",
+ "image",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "static-flow-shared",
+ "tempfile",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
+name = "static-flow-interactive-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "chrono",
+ "futures",
+ "serde",
+ "static-flow-lance",
+ "tracing",
 ]
 
 [[package]]
@@ -7727,6 +7820,7 @@ dependencies = [
  "lance-file",
  "lance-table",
  "lancedb",
+ "zstd 0.13.3",
 ]
 
 [[package]]
@@ -7763,6 +7857,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "static-flow-music-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "chrono",
+ "futures",
+ "rand 0.8.5",
+ "serde",
+ "static-flow-embedding",
+ "static-flow-lance",
+ "static-flow-table-maintenance",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "static-flow-runtime"
 version = "0.1.0"
 dependencies = [
@@ -7785,19 +7896,88 @@ dependencies = [
 name = "static-flow-store"
 version = "0.1.0"
 dependencies = [
+ "static-flow-content-store",
+ "static-flow-gateway-archive",
+ "static-flow-interactive-store",
+ "static-flow-lance",
+ "static-flow-music-store",
+ "static-flow-table-maintenance",
+ "static-flow-workflow-store",
+]
+
+[[package]]
+name = "static-flow-table-admin"
+version = "0.1.0"
+dependencies = [
  "anyhow",
- "bytes",
  "chrono",
- "fs2",
  "futures",
  "rand 0.8.5",
  "serde",
  "serde_json",
  "static-flow-embedding",
+ "static-flow-import",
+ "static-flow-lance",
+ "static-flow-store",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "static-flow-table-maintenance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "fs2",
+ "futures",
+ "static-flow-lance",
+ "tokio",
+]
+
+[[package]]
+name = "static-flow-worker-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "static-flow-workers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "static-flow-email",
+ "static-flow-gateway-archive",
+ "static-flow-worker-runtime",
+ "static-flow-workflow-store",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "static-flow-workflow-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures",
+ "serde",
  "static-flow-lance",
  "static-flow-shared",
  "tokio",
- "tracing",
 ]
 
 [[package]]

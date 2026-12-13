@@ -61,7 +61,7 @@ ssh "${SSH_OPTS[@]}" "$GCP_DEST" "set -e
   sha256sum -c SHA256SUMS-opencode.$RELEASE_ID
   systemctl is-active juicefs-llm-access.service >/dev/null
   findmnt -T /mnt/llm-access >/dev/null
-  for service in llm-access llm-access-usage-worker llm-access-cursor llm-access-antigravity llm-access-oauth llm-access-codex-image; do
+  for service in llm-access llm-access-usage-worker llm-access-cursor llm-access-oauth; do
     systemctl show -p MainPID -p NRestarts \"\$service.service\" | sort > \"/tmp/\$service.$RELEASE_ID.before\"
   done
   timestamp=\$(date -u +%Y%m%dT%H%M%SZ)
@@ -76,7 +76,7 @@ ssh "${SSH_OPTS[@]}" "$GCP_DEST" "set -e
   sudo systemctl is-active --quiet llm-access-opencode.service
   revision=\$(curl -fsS http://127.0.0.1:19085/version | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"revision\", \"\"))')
   test \"\$revision\" = '$CHILD_REV'
-  for service in llm-access llm-access-usage-worker llm-access-cursor llm-access-antigravity llm-access-oauth llm-access-codex-image; do
+  for service in llm-access llm-access-usage-worker llm-access-cursor llm-access-oauth; do
     systemctl show -p MainPID -p NRestarts \"\$service.service\" | sort | cmp -s - \"/tmp/\$service.$RELEASE_ID.before\"
     rm -f \"/tmp/\$service.$RELEASE_ID.before\"
   done

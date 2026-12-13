@@ -22,6 +22,11 @@ class HostBuildTests(unittest.TestCase):
             mock = Path(tmp) / "rustup"
             mock.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             mock.chmod(0o755)
+            # Argument selection should be independent of the host volume.
+            # The separate guard test covers the Mac stop and refusal paths.
+            platform = Path(tmp) / "uname"
+            platform.write_text("#!/bin/sh\nprintf 'Linux\\n'\n")
+            platform.chmod(0o755)
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                        CARGO_TARGET_DIR=str(Path(tmp) / "test cache"), CARGO_BUILD_JOBS="2",
                        BACKEND_DEFAULT_FEATURES="1", BACKEND_FEATURES="")

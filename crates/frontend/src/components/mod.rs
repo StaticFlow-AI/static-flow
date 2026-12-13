@@ -6,8 +6,6 @@ pub mod article_card;
 pub mod article_request_desk;
 pub mod audio_player;
 pub mod copy_button;
-#[cfg(feature = "legacy-llm-admin")]
-pub mod date_range_picker;
 pub mod drawer;
 pub mod empty_state;
 pub mod error_banner;
@@ -33,7 +31,6 @@ pub mod stats_card;
 pub mod status_badge;
 pub mod stream_chunk_batcher;
 pub mod synced_lyrics;
-pub mod tab_bar;
 pub mod theme_toggle;
 pub mod toast;
 pub mod toc_button;

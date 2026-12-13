@@ -1,11 +1,10 @@
 pub mod api;
 pub mod complete_wish;
-pub mod db_manage;
+use static_flow_table_admin as db_manage;
 pub mod embed_songs;
 pub mod ensure_indexes;
 pub mod init;
 pub mod interactive;
-pub mod query;
 pub mod rebuild_songs;
 pub mod sync_notes;
 pub mod write_article;
@@ -179,13 +178,13 @@ pub async fn run(cli: Cli) -> Result<()> {
             offset,
             format,
         } => {
-            query::run(&db_path, db_manage::QueryRowsOptions {
+            db_manage::query_rows(&db_path, db_manage::QueryRowsOptions {
                 table,
                 where_clause,
                 columns,
                 limit,
                 offset,
-                format,
+                format: format.into(),
             })
             .await
         },
@@ -318,7 +317,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                     columns,
                     limit,
                     offset,
-                    format,
+                    format: format.into(),
                 })
                 .await
             },

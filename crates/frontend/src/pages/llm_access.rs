@@ -1,6 +1,8 @@
+use std::rc::Rc;
+
+use gloo_events::EventListener;
 use gloo_timers::callback::Timeout;
-use serde::Deserialize;
-use wasm_bindgen::{prelude::*, JsCast};
+use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, HtmlTextAreaElement, KeyboardEvent};
 use yew::prelude::*;
 use yew_router::prelude::Link;
@@ -8,29 +10,17 @@ use yew_router::prelude::Link;
 use crate::{
     api::{
         fetch_llm_gateway_access, fetch_llm_gateway_public_page,
-        submit_llm_gateway_account_contribution_request, submit_llm_gateway_sponsor_request,
-        submit_llm_gateway_token_request, LlmGatewayAccessResponse, LlmGatewayPublicKeyView,
-        LlmGatewaySupportConfigView, PublicLlmGatewayAccountContributionView,
-        PublicLlmGatewaySponsorView, SubmitLlmGatewayAccountContributionInput,
-        SubmitLlmGatewaySponsorInput, API_BASE,
+        submit_llm_gateway_sponsor_request, submit_llm_gateway_token_request,
+        LlmGatewayAccessResponse, LlmGatewayPublicKeyView, LlmGatewaySupportConfigView,
+        PublicLlmGatewaySponsorView, SubmitLlmGatewaySponsorInput, API_BASE,
     },
+    components::copy_button::copy_to_clipboard,
     pages::llm_access_shared::{
         format_ms, format_number_i64, format_number_u64, resolved_base_url, usage_ratio,
-        MaskedSecretCode, REMOTE_COMPACT_ARTICLE_ID,
+        MaskedSecretCode, PendingFetch,
     },
     router::Route,
 };
-
-#[wasm_bindgen(inline_js = r#"
-export function copy_text(text) {
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(text).catch(function(){});
-    }
-}
-"#)]
-extern "C" {
-    fn copy_text(text: &str);
-}
 
 fn github_avatar_url(github_id: &str) -> String {
     format!("https://github.com/{}.png?size=96", github_id.trim())
@@ -39,7 +29,6 @@ fn github_avatar_url(github_id: &str) -> String {
 fn github_profile_url(github_id: &str) -> String {
     format!("https://github.com/{}", github_id.trim())
 }
-// PLACEHOLDER_RESOLVE_SUPPORT_ASSET_URL
 
 fn resolve_support_asset_url(path_or_url: &str) -> String {
     let normalized = path_or_url.trim();
@@ -55,87 +44,31 @@ fn resolve_support_asset_url(path_or_url: &str) -> String {
     }
 }
 
-
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum ActiveModal {
     None,
     TokenWish,
-    AccountContribution,
     Sponsor,
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct ImportedCodexAuthTokens {
-    #[serde(default, alias = "idToken")]
-    id_token: Option<String>,
-    #[serde(default, alias = "accessToken")]
-    access_token: Option<String>,
-    #[serde(default, alias = "refreshToken")]
-    refresh_token: Option<String>,
-    #[serde(default, alias = "accountId")]
-    account_id: Option<String>,
+enum ModalAction {
+    Open(ActiveModal),
+    Close(ActiveModal),
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct ImportedCodexAuthFile {
-    #[serde(default)]
-    tokens: Option<ImportedCodexAuthTokens>,
-    #[serde(default, alias = "idToken")]
-    id_token: Option<String>,
-    #[serde(default, alias = "accessToken")]
-    access_token: Option<String>,
-    #[serde(default, alias = "refreshToken")]
-    refresh_token: Option<String>,
-    #[serde(default, alias = "accountId")]
-    account_id: Option<String>,
-}
+impl Reducible for ActiveModal {
+    type Action = ModalAction;
 
-struct ParsedImportedAuthJson {
-    id_token: String,
-    access_token: String,
-    refresh_token: String,
-    account_id: Option<String>,
-}
-
-fn parse_imported_auth_json(raw: &str) -> Result<ParsedImportedAuthJson, String> {
-    let parsed: ImportedCodexAuthFile =
-        serde_json::from_str(raw).map_err(|_| "auth.json 不是合法 JSON".to_string())?;
-    let tokens = parsed.tokens.unwrap_or_default();
-    let id_token = tokens
-        .id_token
-        .or(parsed.id_token)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_default();
-    let access_token = tokens
-        .access_token
-        .or(parsed.access_token)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_default();
-    let refresh_token = tokens
-        .refresh_token
-        .or(parsed.refresh_token)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_default();
-    if id_token.is_empty() && access_token.is_empty() && refresh_token.is_empty() {
-        return Err("auth.json 没有识别到可用 token 字段".to_string());
+    fn reduce(self: Rc<Self>, action: Self::Action) -> Rc<Self> {
+        match action {
+            ModalAction::Open(next) => Rc::new(next),
+            ModalAction::Close(target) if target == *self => Rc::new(Self::None),
+            // The user may have switched forms before a previous submission
+            // completed.
+            ModalAction::Close(_) => self,
+        }
     }
-    let account_id = tokens
-        .account_id
-        .or(parsed.account_id)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    Ok(ParsedImportedAuthJson {
-        id_token,
-        access_token,
-        refresh_token,
-        account_id,
-    })
 }
-
-// --- Sub-components ---
 
 #[derive(Properties, PartialEq)]
 struct PublicKeyCardProps {
@@ -144,8 +77,6 @@ struct PublicKeyCardProps {
     on_refresh: Callback<(String, String)>,
     refreshing: bool,
 }
-
-// PLACEHOLDER_PUBLIC_KEY_CARD
 
 #[function_component(PublicKeyCard)]
 fn public_key_card(props: &PublicKeyCardProps) -> Html {
@@ -170,7 +101,7 @@ fn public_key_card(props: &PublicKeyCardProps) -> Html {
                     }}
                     disabled={props.refreshing}
                 >
-                    <i class={classes!("fas", if props.refreshing { "fa-spinner animate-spin" } else { "fa-rotate-right" })} />
+                    <i aria-hidden="true" class={classes!("fas", if props.refreshing { "fa-spinner animate-spin" } else { "fa-rotate-right" })} />
                 </button>
             </div>
             <div class="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-sunk,var(--surface-alt))] px-3 py-2.5 text-[var(--text)]">
@@ -219,19 +150,16 @@ fn public_key_card(props: &PublicKeyCardProps) -> Html {
     }
 }
 
-// PLACEHOLDER_MAIN_COMPONENT
-
 #[function_component(LlmAccessPage)]
 pub fn llm_access_page() -> Html {
     let access = use_state(|| None::<LlmGatewayAccessResponse>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let support_config = use_state(|| None::<LlmGatewaySupportConfigView>);
-    let support_error = use_state(|| None::<String>);
     let toast = use_state(|| None::<(String, bool)>);
     let toast_timeout = use_mut_ref(|| None::<Timeout>);
     let refreshing_key = use_state(|| None::<String>);
-    let active_modal = use_state(|| ActiveModal::None);
+    let active_modal = use_reducer_eq(|| ActiveModal::None);
     let qr_zoomed = use_state(|| false);
     // Token wish form
     let wish_quota = use_state(String::new);
@@ -239,24 +167,8 @@ pub fn llm_access_page() -> Html {
     let wish_email = use_state(String::new);
     let wish_submitting = use_state(|| false);
     let wish_feedback = use_state(|| None::<(String, bool)>);
-    // Contributions
-    let contributions = use_state(Vec::<PublicLlmGatewayAccountContributionView>::new);
-    let contribution_error = use_state(|| None::<String>);
-    let contribution_account_name = use_state(String::new);
-    let contribution_raw_auth_json = use_state(String::new);
-    let contribution_raw_auth_feedback = use_state(|| None::<(String, bool)>);
-    let contribution_account_id = use_state(String::new);
-    let contribution_id_token = use_state(String::new);
-    let contribution_access_token = use_state(String::new);
-    let contribution_refresh_token = use_state(String::new);
-    let contribution_email = use_state(String::new);
-    let contribution_message = use_state(String::new);
-    let contribution_github_id = use_state(String::new);
-    let contribution_submitting = use_state(|| false);
-    let contribution_feedback = use_state(|| None::<(String, bool)>);
     // Sponsors
     let sponsors = use_state(Vec::<PublicLlmGatewaySponsorView>::new);
-    let sponsor_error = use_state(|| None::<String>);
     let sponsor_email = use_state(String::new);
     let sponsor_display_name = use_state(String::new);
     let sponsor_github_id = use_state(String::new);
@@ -264,89 +176,66 @@ pub fn llm_access_page() -> Html {
     let sponsor_submitting = use_state(|| false);
     let sponsor_feedback = use_state(|| None::<(String, bool)>);
 
-    // --- Data fetching effects ---
-    {
+    let pending = use_mut_ref(PendingFetch::default);
+    let load_page = {
+        let pending = pending.clone();
         let access = access.clone();
         let loading = loading.clone();
         let error = error.clone();
-        let contributions = contributions.clone();
-        let contribution_error = contribution_error.clone();
         let support_config = support_config.clone();
-        let support_error = support_error.clone();
         let sponsors = sponsors.clone();
-        let sponsor_error = sponsor_error.clone();
-        use_effect_with((), move |_| {
-            wasm_bindgen_futures::spawn_local(async move {
-                match fetch_llm_gateway_public_page().await {
+        Callback::from(move |()| {
+            loading.set(true);
+            error.set(None);
+            let access = access.clone();
+            let loading = loading.clone();
+            let error = error.clone();
+            let support_config = support_config.clone();
+            let sponsors = sponsors.clone();
+            pending
+                .borrow_mut()
+                .start(fetch_llm_gateway_public_page, move |result| {
+                    match result {
                     Ok(data) => {
                         access.set(Some(data.access));
-                        contributions.set(data.account_contributions.contributions);
                         support_config.set(Some(data.support_config));
                         sponsors.set(data.sponsors.sponsors);
-                        error.set(None);
-                        contribution_error.set(None);
-                        support_error.set(None);
-                        sponsor_error.set(None);
                     },
-                    Err(err) => {
-                        access.set(None);
-                        contributions.set(vec![]);
-                        support_config.set(None);
-                        sponsors.set(vec![]);
-                        error.set(Some(err.clone()));
-                        contribution_error.set(Some(err.clone()));
-                        support_error.set(Some(err.clone()));
-                        sponsor_error.set(Some(err));
-                    },
+                    Err(_) => error.set(Some("暂时无法加载公开密钥。".to_owned())),
                 }
                 loading.set(false);
-            });
-            || ()
-        });
+                });
+        })
+    };
+    {
+        let load_page = load_page.clone();
+        use_effect_with((), move |_| load_page.emit(()));
     }
-    // Unified Escape key handler
+    let close_modal = {
+        let active_modal = active_modal.clone();
+        Callback::from(move |_: MouseEvent| {
+            active_modal.dispatch(ModalAction::Close(*active_modal))
+        })
+    };
     {
         let qr_zoomed = qr_zoomed.clone();
         let active_modal = active_modal.clone();
-        let has_overlay = *qr_zoomed || *active_modal != ActiveModal::None;
-        use_effect_with(has_overlay, move |is_open| {
-            let listener_opt = if *is_open {
-                let qr_h = qr_zoomed.clone();
-                let modal_h = active_modal.clone();
-                let listener =
-                    wasm_bindgen::closure::Closure::wrap(Box::new(move |event: KeyboardEvent| {
-                        if event.key() == "Escape" {
-                            if *qr_h {
-                                qr_h.set(false);
-                            } else if *modal_h != ActiveModal::None {
-                                modal_h.set(ActiveModal::None);
-                            }
+        use_effect_with((*qr_zoomed, *active_modal), move |&(zoomed, current)| {
+            let listener = web_sys::window()
+                .filter(|_| zoomed || current != ActiveModal::None)
+                .map(|window| {
+                    EventListener::new(&window, "keydown", move |event| {
+                        let key = event.dyn_ref::<KeyboardEvent>().map(KeyboardEvent::key);
+                        match key.as_deref() {
+                            Some("Escape") if zoomed => qr_zoomed.set(false),
+                            Some("Escape") => active_modal.dispatch(ModalAction::Close(current)),
+                            _ => {},
                         }
                     })
-                        as Box<dyn FnMut(_)>);
-                if let Some(win) = web_sys::window() {
-                    let _ = win.add_event_listener_with_callback(
-                        "keydown",
-                        listener.as_ref().unchecked_ref(),
-                    );
-                }
-                Some(listener)
-            } else {
-                None
-            };
-            move || {
-                if let Some(listener) = listener_opt {
-                    if let Some(win) = web_sys::window() {
-                        let _ = win.remove_event_listener_with_callback(
-                            "keydown",
-                            listener.as_ref().unchecked_ref(),
-                        );
-                    }
-                }
-            }
+                });
+            move || drop(listener)
         });
     }
-    // PLACEHOLDER_CALLBACKS
 
     let show_toast = {
         let toast = toast.clone();
@@ -367,8 +256,14 @@ pub fn llm_access_page() -> Html {
     let on_copy = {
         let show_toast = show_toast.clone();
         Callback::from(move |(label, value): (String, String)| {
-            copy_text(&value);
-            show_toast(format!("已复制{}", label), false, 1800);
+            let show_toast = show_toast.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if copy_to_clipboard(&value).await {
+                    show_toast(format!("已复制{label}"), false, 1800);
+                } else {
+                    show_toast("复制失败，请手动选择文本".into(), true, 3500);
+                }
+            });
         })
     };
 
@@ -381,22 +276,18 @@ pub fn llm_access_page() -> Html {
             let access = access.clone();
             let refreshing_key = refreshing_key.clone();
             let show_toast = show_toast.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                match fetch_llm_gateway_access().await {
+            pending.borrow_mut().start(fetch_llm_gateway_access, move |result| {
+                match result {
                     Ok(data) => {
                         access.set(Some(data));
                         show_toast(format!("已刷新 {}", key_name), false, 2200);
                     },
-                    Err(err) => {
-                        show_toast(format!("刷新失败：{}", err), true, 2200);
-                    },
+                    Err(_) => show_toast("刷新失败，请稍后重试".into(), true, 2200),
                 }
                 refreshing_key.set(None);
             });
         })
     };
-
-    // PLACEHOLDER_FORM_CALLBACKS
 
     let on_submit_token_wish = {
         let wish_quota = wish_quota.clone();
@@ -444,96 +335,13 @@ pub fn llm_access_page() -> Html {
                             "许愿已提交，审核通过后会创建 token 并发送到你的邮箱。".to_string(),
                             false,
                         )));
-                        active_modal.set(ActiveModal::None);
+                        active_modal.dispatch(ModalAction::Close(ActiveModal::TokenWish));
                     },
                     Err(err) => {
                         wish_feedback.set(Some((err, true)));
                     },
                 }
                 wish_submitting.set(false);
-            });
-        })
-    };
-
-    let on_submit_account_contribution = {
-        let contribution_account_name = contribution_account_name.clone();
-        let contribution_raw_auth_json = contribution_raw_auth_json.clone();
-        let contribution_raw_auth_feedback = contribution_raw_auth_feedback.clone();
-        let contribution_account_id = contribution_account_id.clone();
-        let contribution_id_token = contribution_id_token.clone();
-        let contribution_access_token = contribution_access_token.clone();
-        let contribution_refresh_token = contribution_refresh_token.clone();
-        let contribution_email = contribution_email.clone();
-        let contribution_message = contribution_message.clone();
-        let contribution_github_id = contribution_github_id.clone();
-        let contribution_submitting = contribution_submitting.clone();
-        let contribution_feedback = contribution_feedback.clone();
-        let active_modal = active_modal.clone();
-        Callback::from(move |event: SubmitEvent| {
-            event.prevent_default();
-            let account_name = (*contribution_account_name).trim().to_string();
-            let account_id = (*contribution_account_id).trim().to_string();
-            let id_token = (*contribution_id_token).trim().to_string();
-            let access_token_val = (*contribution_access_token).trim().to_string();
-            let refresh_token_val = (*contribution_refresh_token).trim().to_string();
-            let email = (*contribution_email).trim().to_string();
-            let message = (*contribution_message).trim().to_string();
-            let github_id = (*contribution_github_id).trim().to_string();
-            if account_name.is_empty() || refresh_token_val.is_empty() || message.is_empty() {
-                contribution_feedback
-                    .set(Some(("账号名、refresh_token 和留言必须填写".to_string(), true)));
-                return;
-            }
-            let frontend_page_url = web_sys::window().and_then(|w| w.location().href().ok());
-            let contribution_account_name = contribution_account_name.clone();
-            let contribution_raw_auth_json = contribution_raw_auth_json.clone();
-            let contribution_raw_auth_feedback = contribution_raw_auth_feedback.clone();
-            let contribution_account_id = contribution_account_id.clone();
-            let contribution_id_token = contribution_id_token.clone();
-            let contribution_access_token = contribution_access_token.clone();
-            let contribution_refresh_token = contribution_refresh_token.clone();
-            let contribution_email = contribution_email.clone();
-            let contribution_message = contribution_message.clone();
-            let contribution_github_id = contribution_github_id.clone();
-            let contribution_submitting = contribution_submitting.clone();
-            let contribution_feedback = contribution_feedback.clone();
-            let active_modal = active_modal.clone();
-            contribution_submitting.set(true);
-            contribution_feedback.set(None);
-            wasm_bindgen_futures::spawn_local(async move {
-                let input = SubmitLlmGatewayAccountContributionInput {
-                    account_name,
-                    account_id: (!account_id.is_empty()).then_some(account_id),
-                    id_token,
-                    access_token: access_token_val,
-                    refresh_token: refresh_token_val,
-                    requester_email: (!email.is_empty()).then_some(email),
-                    contributor_message: message,
-                    github_id: (!github_id.is_empty()).then_some(github_id),
-                    frontend_page_url,
-                };
-                match submit_llm_gateway_account_contribution_request(&input).await {
-                    Ok(_) => {
-                        contribution_account_name.set(String::new());
-                        contribution_raw_auth_json.set(String::new());
-                        contribution_raw_auth_feedback.set(None);
-                        contribution_account_id.set(String::new());
-                        contribution_id_token.set(String::new());
-                        contribution_access_token.set(String::new());
-                        contribution_refresh_token.set(String::new());
-                        contribution_email.set(String::new());
-                        contribution_message.set(String::new());
-                        contribution_github_id.set(String::new());
-                        contribution_feedback.set(Some((
-                            "账号贡献已提交，审核验证通过后会导入账号并生成绑定 token。"
-                                .to_string(),
-                            false,
-                        )));
-                        active_modal.set(ActiveModal::None);
-                    },
-                    Err(err) => contribution_feedback.set(Some((err, true))),
-                }
-                contribution_submitting.set(false);
             });
         })
     };
@@ -590,7 +398,7 @@ pub fn llm_access_page() -> Html {
                             )
                         };
                         sponsor_feedback.set(Some((feedback, false)));
-                        active_modal.set(ActiveModal::None);
+                        active_modal.dispatch(ModalAction::Close(ActiveModal::Sponsor));
                     },
                     Err(err) => sponsor_feedback.set(Some((err, true))),
                 }
@@ -598,7 +406,6 @@ pub fn llm_access_page() -> Html {
             });
         })
     };
-    // PLACEHOLDER_CONTENT_RENDER
 
     // Pre-compute QR URL for lightbox (accessible outside content closure)
     let group_qr_url_for_lightbox = (*support_config)
@@ -647,13 +454,13 @@ pub fn llm_access_page() -> Html {
     } else if let Some(err) = (*error).clone() {
         html! {
             <div class="mt-10 rounded-[12px] border border-[var(--err,#B8443A)]/35 bg-[var(--err-soft,rgba(184,68,58,0.10))] px-5 py-5 font-mono text-sm text-[var(--err,#B8443A)]">
-                { err }
+                <span role="alert">{ err }</span>
+                <button type="button" class={secondary_btn_class} onclick={load_page.reform(|_: MouseEvent| ())}>{"重试"}</button>
             </div>
         }
-    } else if let Some(access) = (*access).clone() {
-        let base_url = resolved_base_url(&access);
+    } else if let Some(access) = (*access).as_ref() {
+        let base_url = resolved_base_url(access);
         let support_config_value = (*support_config).clone();
-        let support_error_value = (*support_error).clone();
         let group_name = support_config_value
             .as_ref()
             .map(|c| c.group_name.clone())
@@ -667,30 +474,6 @@ pub fn llm_access_page() -> Html {
             .and_then(|c| c.qq_group_qr_url.as_deref())
             .map(resolve_support_asset_url);
 
-        let status_view = html! {
-            <Link<Route>
-                to={Route::LlmAccessQuotaStatus}
-                classes="sf-card group flex cursor-pointer items-center justify-between gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 no-underline transition-colors hover:border-[var(--border-strong,var(--primary))]"
-            >
-                <div class="flex items-center gap-3.5">
-                    <div class="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--primary)] transition-colors group-hover:border-[var(--primary)]/40 group-hover:bg-[var(--primary-soft,rgba(201,100,66,0.12))]">
-                        <i class="fas fa-chart-bar text-sm" />
-                    </div>
-                    <div>
-                        <h2 class="m-0 font-serif text-lg font-normal text-[var(--text)]">
-                            { "限额状态" }
-                        </h2>
-                        <p class="m-0 mt-0.5 font-mono text-[11px] text-[var(--muted)]">
-                            { "查看所有账号池的实时额度与健康详情" }
-                        </p>
-                    </div>
-                </div>
-                <span class="font-mono text-xs text-[var(--muted)] transition-colors group-hover:text-[var(--primary)]">
-                    { "查看 →" }
-                </span>
-            </Link<Route>>
-        };
-
         html! {
             <>
                 // Editorial Page Header
@@ -699,14 +482,14 @@ pub fn llm_access_page() -> Html {
                         <div>
                             <div class="mb-2 flex flex-wrap items-center gap-2.5">
                                 <span class="sf-chip sf-chip--active inline-flex items-center rounded-full border border-[var(--primary)]/35 bg-[var(--primary-soft,rgba(201,100,66,0.12))] px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--primary)]">
-                                    { "CODEX / OPENAI GATEWAY" }
+                                    { "KIRO  /  API ACCESS" }
                                 </span>
                                 <span class="rounded-full border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                                    { format!("{} keys", access.keys.len()) }
+                                    { format!("{} 把公开密钥", access.keys.len()) }
                                 </span>
                             </div>
                             <h1 class="m-0 font-serif text-[clamp(1.75rem,3vw,2.375rem)] font-normal leading-[1.15] tracking-[-0.02em] text-[var(--text)]">
-                                { "LLM Gateway · 共享密钥大厅" }
+                                { "Kiro 接入与用量" }
                             </h1>
                         </div>
 
@@ -720,23 +503,12 @@ pub fn llm_access_page() -> Html {
                                     Callback::from(move |_| on_copy.emit(("Base URL".to_string(), base_url.clone())))
                                 }}
                             >
-                                <i class="fas fa-copy" />
+                                <i aria-hidden="true" class="fas fa-copy" />
                                 <span>{ "复制 Base URL" }</span>
                             </button>
-                            <Link<Route> to={Route::LlmAccessGuide} classes={secondary_btn_class}>
-                                <i class="fas fa-book" />
-                                <span>{ "接入帮助" }</span>
-                            </Link<Route>>
                             <Link<Route> to={Route::LlmAccessUsage} classes={secondary_btn_class}>
-                                <i class="fas fa-chart-line" />
-                                <span>{ "Key 查询" }</span>
-                            </Link<Route>>
-                            <Link<Route> to={Route::KiroAccess} classes={secondary_btn_class}>
-                                <i class="fas fa-bolt" />
-                                <span>{ "Kiro" }</span>
-                            </Link<Route>>
-                            <Link<Route> to={Route::AdminLlmGateway} classes={secondary_btn_class}>
-                                <i class="fas fa-sliders" />
+                                <i aria-hidden="true" class="fas fa-chart-line" />
+                                <span>{ "查询用量" }</span>
                             </Link<Route>>
                         </div>
                     </div>
@@ -751,31 +523,23 @@ pub fn llm_access_page() -> Html {
                     </div>
                 </section>
 
-                // Warm terracotta callouts
-                <div class="mt-4 rounded-[10px] border border-[var(--border)] border-l-2 border-l-[var(--primary)] bg-[var(--surface-alt)] px-4 py-3 font-mono text-xs leading-relaxed text-[var(--text-2,var(--text))]">
-                    { "remote compact 必须保留 — " }
-                    <Link<Route> to={Route::LlmAccessGuide} classes="text-[var(--primary)] underline underline-offset-4">
-                        { "接入帮助" }
-                    </Link<Route>>
-                    { " · " }
-                    <Link<Route>
-                        to={Route::ArticleDetail { id: REMOTE_COMPACT_ARTICLE_ID.to_string() }}
-                        classes="text-[var(--primary)] underline underline-offset-4"
-                    >
-                        { "深潜文章" }
-                    </Link<Route>>
-                </div>
-
-                <div class="mt-3 rounded-[10px] border border-[var(--border)] border-l-2 border-l-[var(--warn,#A66B2B)] bg-[var(--surface-alt)] px-4 py-3 font-mono text-xs leading-relaxed text-[var(--text-2,var(--text))]">
-                    { "🦀 你正在用的这个站就是纯 Rust 全栈开源项目哦 (ノ°▽°)ノ 几乎 100% vibe coded — " }
-                    <a
-                        href="https://github.com/acking-you/static_flow"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="text-[var(--primary)] underline underline-offset-4"
-                    >
-                        { "来 GitHub 看看这个站的源码？" }
-                    </a>
+                <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                    {for [
+                        (Route::LlmAccessGuide, "fa-code", "接入帮助", "Responses、Messages 与流式请求"),
+                        (Route::KiroAccess, "fa-terminal", "客户端配置", "连接 OpenAI SDK 或 Claude Code"),
+                    ].into_iter().map(|(route, icon, title, description)| html! {
+                        <Link<Route> to={route}
+                            classes="sf-card flex items-center justify-between gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 no-underline hover:border-[var(--primary)]">
+                            <div class="flex items-center gap-3.5">
+                                <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--surface-alt)] text-[var(--primary)]"><i aria-hidden="true" class={classes!("fas", icon)} /></span>
+                                <div>
+                                    <h2 class="m-0 font-serif text-lg font-normal text-[var(--text)]">{title}</h2>
+                                    <p class="m-0 mt-0.5 text-xs text-[var(--muted)]">{description}</p>
+                                </div>
+                            </div>
+                            <span aria-hidden="true" class="text-[var(--muted)]">{"→"}</span>
+                        </Link<Route>>
+                    })}
                 </div>
 
                 // Public Keys Section
@@ -812,41 +576,30 @@ pub fn llm_access_page() -> Html {
                     <button
                         type="button"
                         class={primary_btn_class}
+                        disabled={*wish_submitting}
                         onclick={{
                             let active_modal = active_modal.clone();
-                            Callback::from(move |_| active_modal.set(ActiveModal::TokenWish))
+                            Callback::from(move |_| active_modal.dispatch(ModalAction::Open(ActiveModal::TokenWish)))
                         }}
                     >
-                        <i class="fas fa-wand-magic-sparkles" />
+                        <i aria-hidden="true" class="fas fa-wand-magic-sparkles" />
                         <span>{ "许愿 Token" }</span>
                     </button>
                     <button
                         type="button"
                         class={secondary_btn_class}
+                        disabled={*sponsor_submitting}
                         onclick={{
                             let active_modal = active_modal.clone();
-                            Callback::from(move |_| active_modal.set(ActiveModal::AccountContribution))
+                            Callback::from(move |_| active_modal.dispatch(ModalAction::Open(ActiveModal::Sponsor)))
                         }}
                     >
-                        <i class="fas fa-user-plus" />
-                        <span>{ "贡献账号" }</span>
-                    </button>
-                    <button
-                        type="button"
-                        class={secondary_btn_class}
-                        onclick={{
-                            let active_modal = active_modal.clone();
-                            Callback::from(move |_| active_modal.set(ActiveModal::Sponsor))
-                        }}
-                    >
-                        <i class="fas fa-mug-hot" />
+                        <i aria-hidden="true" class="fas fa-mug-hot" />
                         <span>{ "赞助站点" }</span>
                     </button>
-                </section>
-
-                // Quota Status Link Card
-                <section class="mt-6">
-                    { status_view }
+                    <a href="https://github.com/StaticFlow-AI/static-flow" target="_blank" rel="noopener noreferrer" class={secondary_btn_class}>
+                        <i aria-hidden="true" class="fab fa-github" />{"站点源码"}
+                    </a>
                 </section>
 
                 // QQ Group Card
@@ -889,7 +642,7 @@ pub fn llm_access_page() -> Html {
                                             Callback::from(move |_| on_copy.emit(("群号".to_string(), group_number.clone())))
                                         }}
                                     >
-                                        <i class="fas fa-copy mr-1" />
+                                        <i aria-hidden="true" class="fas fa-copy mr-1" />
                                         { "复制" }
                                     </button>
                                 </div>
@@ -905,91 +658,12 @@ pub fn llm_access_page() -> Html {
                 if let Some((message, is_error)) = (*wish_feedback).clone() {
                     { render_feedback_banner(message, is_error) }
                 }
-                if let Some((message, is_error)) = (*contribution_feedback).clone() {
-                    { render_feedback_banner(message, is_error) }
-                }
                 if let Some((message, is_error)) = (*sponsor_feedback).clone() {
                     { render_feedback_banner(message, is_error) }
                 }
 
-                if let Some(err) = support_error_value.clone() {
-                    <div class="mt-4 rounded-[10px] border border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3 font-mono text-xs text-[var(--muted)]">
-                        { format!("社区配置暂不可用：{}", err) }
-                    </div>
-                }
-
-                // Contribution Thank-You Wall
-                if !contributions.is_empty() || (*contribution_error).is_some() {
-                    <section class="mt-8">
-                        <div class="mb-3 flex items-baseline justify-between">
-                            <h2 class="m-0 font-serif text-xl font-normal text-[var(--text)]">
-                                { "贡献感谢墙" }
-                            </h2>
-                            <span class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">
-                                { "CONTRIBUTORS" }
-                            </span>
-                        </div>
-                        if let Some(err) = (*contribution_error).clone() {
-                            { render_feedback_banner(err, true) }
-                        } else {
-                            <div class="grid gap-3 lg:grid-cols-2">
-                                { for contributions.iter().map(|item| {
-                                    let github_id = item.github_id.clone();
-                                    let avatar_url = github_id.as_deref().map(github_avatar_url).unwrap_or_default();
-                                    let profile_url = github_id.as_deref().map(github_profile_url).unwrap_or_default();
-                                    html! {
-                                        <article class="sf-card rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors hover:border-[var(--border-strong,var(--primary))]">
-                                            <div class="flex items-start gap-3">
-                                                if let Some(gid) = github_id.clone() {
-                                                    <a href={profile_url.clone()} target="_blank" rel="noreferrer noopener" class="shrink-0">
-                                                        <img
-                                                            src={avatar_url}
-                                                            alt={gid}
-                                                            class="h-10 w-10 rounded-full border border-[var(--border)] object-cover"
-                                                            loading="lazy"
-                                                        />
-                                                    </a>
-                                                } else {
-                                                    <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--primary)]/25 bg-[var(--primary-soft,rgba(201,100,66,0.10))] text-[var(--primary)]">
-                                                        <i class="fas fa-user-astronaut text-sm" />
-                                                    </div>
-                                                }
-                                                <div class="min-w-0 flex-1">
-                                                    <div class="flex flex-wrap items-center gap-2">
-                                                        <span class="rounded bg-[var(--primary-soft,rgba(201,100,66,0.10))] px-2 py-0.5 font-mono text-xs font-medium text-[var(--primary)]">
-                                                            { item.account_name.clone() }
-                                                        </span>
-                                                        if let Some(gid) = item.github_id.clone() {
-                                                            <a
-                                                                href={profile_url}
-                                                                target="_blank"
-                                                                rel="noreferrer noopener"
-                                                                class="font-mono text-[11px] text-[var(--muted)] no-underline transition-colors hover:text-[var(--primary)]"
-                                                            >
-                                                                { format!("@{gid}") }
-                                                            </a>
-                                                        }
-                                                        if let Some(ts) = item.processed_at {
-                                                            <span class="font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                                                                { format_ms(ts) }
-                                                            </span>
-                                                        }
-                                                    </div>
-                                                    <p class="m-0 mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--text-2,var(--text))]">
-                                                        { item.contributor_message.clone() }
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        </article>
-                                    }
-                                }) }
-                            </div>
-                        }
-                    </section>
-                }
-
                 // Sponsor Thank-You Wall
-                if !sponsors.is_empty() || (*sponsor_error).is_some() {
+                if !sponsors.is_empty() {
                     <section class="mt-8">
                         <div class="mb-3 flex items-baseline justify-between">
                             <h2 class="m-0 font-serif text-xl font-normal text-[var(--text)]">
@@ -999,9 +673,6 @@ pub fn llm_access_page() -> Html {
                                 { "SPONSORS" }
                             </span>
                         </div>
-                        if let Some(err) = (*sponsor_error).clone() {
-                            { render_feedback_banner(err, true) }
-                        } else {
                             <div class="grid gap-3 lg:grid-cols-2">
                                 { for sponsors.iter().map(|item| {
                                     let github_id = item.github_id.clone();
@@ -1031,7 +702,7 @@ pub fn llm_access_page() -> Html {
                                                     </a>
                                                 } else {
                                                     <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--warn,#A66B2B)]/30 bg-[var(--warn-soft,rgba(166,107,43,0.10))] text-[var(--warn,#A66B2B)]">
-                                                        <i class="fas fa-mug-hot text-sm" />
+                                                        <i aria-hidden="true" class="fas fa-mug-hot text-sm" />
                                                     </div>
                                                 }
                                                 <div class="min-w-0 flex-1">
@@ -1054,7 +725,6 @@ pub fn llm_access_page() -> Html {
                                     }
                                 }) }
                             </div>
-                        }
                     </section>
                 }
             </>
@@ -1092,6 +762,7 @@ pub fn llm_access_page() -> Html {
                     <div
                         class="fixed inset-0 z-[100] flex cursor-pointer items-center justify-center bg-[rgba(250,249,245,0.96)] p-4 backdrop-blur-[2px] dark:bg-[rgba(20,20,19,0.96)]"
                         role="dialog"
+                        aria-label="群二维码"
                         aria-modal="true"
                         onclick={{ let qr_zoomed = qr_zoomed.clone(); Callback::from(move |_: MouseEvent| qr_zoomed.set(false)) }}
                     >
@@ -1110,8 +781,9 @@ pub fn llm_access_page() -> Html {
                 <div
                     class={modal_overlay_class}
                     role="dialog"
+                    aria-label="许愿 Token"
                     aria-modal="true"
-                    onclick={{ let m = active_modal.clone(); Callback::from(move |_: MouseEvent| m.set(ActiveModal::None)) }}
+                    onclick={close_modal.clone()}
                 >
                     <div
                         class={modal_card_class}
@@ -1121,247 +793,67 @@ pub fn llm_access_page() -> Html {
                             <h2 class="m-0 font-serif text-xl font-normal text-[var(--text)]">{ "许愿 Token" }</h2>
                             <button
                                 type="button"
+                                aria-label="关闭"
                                 class={secondary_btn_class}
-                                onclick={{ let m = active_modal.clone(); Callback::from(move |_| m.set(ActiveModal::None)) }}
+                                onclick={close_modal.clone()}
                             >
-                                <i class="fas fa-xmark" />
+                                <i aria-hidden="true" class="fas fa-xmark" />
                             </button>
                         </div>
                         <p class="m-0 mt-2 font-mono text-xs text-[var(--muted)]">
                             { "提交额度申请，审核通过后 token 会发到你的邮箱。" }
                         </p>
-                        <form class="mt-4 grid gap-3" onsubmit={on_submit_token_wish}>
-                            <div class="grid gap-3 sm:grid-cols-2">
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "token 量" }</span>
-                                    <input
-                                        type="number"
-                                        min="1"
-                                        step="1"
-                                        placeholder="500000"
-                                        class={ic}
-                                        value={(*wish_quota).clone()}
-                                        required=true
-                                        oninput={{ let s = wish_quota.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "邮箱" }</span>
-                                    <input
-                                        type="email"
-                                        placeholder="you@example.com"
-                                        class={ic}
-                                        value={(*wish_email).clone()}
-                                        required=true
-                                        oninput={{ let s = wish_email.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                            </div>
-                            <label class="text-sm">
-                                <span class="font-mono text-xs text-[var(--muted)]">{ "缘由" }</span>
-                                <textarea
-                                    rows="3"
-                                    placeholder="用途和需求量说明"
-                                    class={ic_mono_xs}
-                                    value={(*wish_reason).clone()}
-                                    required=true
-                                    oninput={{ let s = wish_reason.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
-                                />
-                            </label>
-                            <div class="flex justify-end pt-1">
-                                <button type="submit" class={primary_btn_class} disabled={*wish_submitting}>
-                                    <i class={classes!("fas", if *wish_submitting { "fa-spinner animate-spin" } else { "fa-paper-plane" })} />
-                                    <span>{ if *wish_submitting { "提交中..." } else { "提交" } }</span>
-                                </button>
-                            </div>
-                            if let Some((msg, is_err)) = (*wish_feedback).clone() {
-                                if is_err {
-                                    <div class={modal_error_class}>{ msg }</div>
-                                }
-                            }
-                        </form>
-                    </div>
-                </div>
-            }
-
-            // Modal: Account Contribution
-            if *active_modal == ActiveModal::AccountContribution {
-                <div
-                    class={classes!(modal_overlay_class, "overflow-y-auto")}
-                    role="dialog"
-                    aria-modal="true"
-                    onclick={{ let m = active_modal.clone(); Callback::from(move |_: MouseEvent| m.set(ActiveModal::None)) }}
-                >
-                    <div
-                        class={classes!(modal_card_class, "my-8")}
-                        onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                    >
-                        <div class="flex items-center justify-between gap-3">
-                            <h2 class="m-0 font-serif text-xl font-normal text-[var(--text)]">{ "贡献账号" }</h2>
-                            <button
-                                type="button"
-                                class={secondary_btn_class}
-                                onclick={{ let m = active_modal.clone(); Callback::from(move |_| m.set(ActiveModal::None)) }}
-                            >
-                                <i class="fas fa-xmark" />
-                            </button>
-                        </div>
-                        <p class="m-0 mt-2 font-mono text-xs text-[var(--muted)]">
-                            { "贡献 Codex 账号到池里，审核验证通过后会生成一把绑定该账号的 token。" }
-                        </p>
-                        <form class="mt-4 grid gap-3" onsubmit={on_submit_account_contribution}>
-                            <div class="grid gap-3 sm:grid-cols-2">
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "账号名" }</span>
-                                    <input
-                                        type="text"
-                                        placeholder="my-pro-account"
-                                        class={ic}
-                                        value={(*contribution_account_name).clone()}
-                                        required=true
-                                        oninput={{ let s = contribution_account_name.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "邮箱（可选）" }</span>
-                                    <input
-                                        type="email"
-                                        placeholder="you@example.com"
-                                        class={ic}
-                                        value={(*contribution_email).clone()}
-                                        oninput={{ let s = contribution_email.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                            </div>
-                            <label class="text-sm">
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "auth.json（可选，粘贴后自动回填）" }</span>
+                        <form onsubmit={on_submit_token_wish}>
+                            <fieldset class="mt-4 grid min-w-0 gap-3" disabled={*wish_submitting}>
+                                <div class="grid gap-3 sm:grid-cols-2">
+                                    <label class="text-sm">
+                                        <span class="font-mono text-xs text-[var(--muted)]">{ "token 量" }</span>
+                                        <input
+                                            type="number"
+                                            min="1"
+                                            step="1"
+                                            placeholder="500000"
+                                            class={ic}
+                                            value={(*wish_quota).clone()}
+                                            required=true
+                                            oninput={{ let s = wish_quota.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
+                                        />
+                                    </label>
+                                    <label class="text-sm">
+                                        <span class="font-mono text-xs text-[var(--muted)]">{ "邮箱" }</span>
+                                        <input
+                                            type="email"
+                                            placeholder="you@example.com"
+                                            class={ic}
+                                            value={(*wish_email).clone()}
+                                            required=true
+                                            oninput={{ let s = wish_email.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
+                                        />
+                                    </label>
                                 </div>
-                                <textarea
-                                    rows="4"
-                                    placeholder="{\"tokens\":{...}}"
-                                    class={ic_mono_xs}
-                                    value={(*contribution_raw_auth_json).clone()}
-                                    oninput={{
-                                        let raw_s = contribution_raw_auth_json.clone();
-                                        let fb = contribution_raw_auth_feedback.clone();
-                                        let aid = contribution_account_id.clone();
-                                        let idt = contribution_id_token.clone();
-                                        let act = contribution_access_token.clone();
-                                        let rft = contribution_refresh_token.clone();
-                                        Callback::from(move |e: InputEvent| {
-                                            if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() {
-                                                let raw = t.value();
-                                                let trimmed = raw.trim().to_string();
-                                                raw_s.set(raw);
-                                                if trimmed.is_empty() {
-                                                    fb.set(None);
-                                                    return;
-                                                }
-                                                match parse_imported_auth_json(&trimmed) {
-                                                    Ok(p) => {
-                                                        aid.set(p.account_id.unwrap_or_default());
-                                                        idt.set(p.id_token);
-                                                        act.set(p.access_token);
-                                                        rft.set(p.refresh_token);
-                                                        fb.set(Some(("已自动回填可识别 token 字段".to_string(), false)));
-                                                    },
-                                                    Err(err) => {
-                                                        if trimmed.ends_with('}') || trimmed.contains('\n') {
-                                                            fb.set(Some((err, true)));
-                                                        } else {
-                                                            fb.set(None);
-                                                        }
-                                                    },
-                                                }
-                                            }
-                                        })
-                                    }}
-                                />
-                                if let Some((msg, is_err)) = (*contribution_raw_auth_feedback).clone() {
-                                    <div class={classes!(
-                                        "mt-1",
-                                        "font-mono",
-                                        "text-[11px]",
-                                        if is_err { "text-[var(--err,#B8443A)]" } else { "text-[var(--ok,#4E7A51)]" }
-                                    )}>
-                                        { msg }
-                                    </div>
-                                }
-                            </label>
-                            <div class="grid gap-3 sm:grid-cols-2">
                                 <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "GitHub ID（可选）" }</span>
-                                    <input
-                                        type="text"
-                                        placeholder="ackingliu"
-                                        class={ic}
-                                        value={(*contribution_github_id).clone()}
-                                        oninput={{ let s = contribution_github_id.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "account_id（可选）" }</span>
-                                    <input
-                                        type="text"
-                                        class={ic}
-                                        value={(*contribution_account_id).clone()}
-                                        oninput={{ let s = contribution_account_id.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                            </div>
-                            <label class="text-sm">
-                                <span class="font-mono text-xs text-[var(--muted)]">{ "access_token（可选）" }</span>
-                                <textarea
-                                    rows="2"
-                                    class={ic_mono_xs}
-                                    value={(*contribution_access_token).clone()}
-                                    oninput={{ let s = contribution_access_token.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
-                                />
-                            </label>
-                            <div class="grid gap-3 sm:grid-cols-2">
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "id_token（可选）" }</span>
+                                    <span class="font-mono text-xs text-[var(--muted)]">{ "缘由" }</span>
                                     <textarea
-                                        rows="2"
+                                        rows="3"
+                                        placeholder="用途和需求量说明"
                                         class={ic_mono_xs}
-                                        value={(*contribution_id_token).clone()}
-                                        oninput={{ let s = contribution_id_token.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "refresh_token" }</span>
-                                    <textarea
-                                        rows="2"
-                                        class={ic_mono_xs}
-                                        value={(*contribution_refresh_token).clone()}
+                                        value={(*wish_reason).clone()}
                                         required=true
-                                        oninput={{ let s = contribution_refresh_token.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
+                                        oninput={{ let s = wish_reason.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
                                     />
                                 </label>
-                            </div>
-                            <label class="text-sm">
-                                <span class="font-mono text-xs text-[var(--muted)]">{ "留言" }</span>
-                                <textarea
-                                    rows="3"
-                                    placeholder="为什么愿意贡献这个账号"
-                                    class={ic_mono_xs}
-                                    value={(*contribution_message).clone()}
-                                    required=true
-                                    oninput={{ let s = contribution_message.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
-                                />
-                            </label>
-                            <div class="flex justify-end pt-1">
-                                <button type="submit" class={primary_btn_class} disabled={*contribution_submitting}>
-                                    <i class={classes!("fas", if *contribution_submitting { "fa-spinner animate-spin" } else { "fa-heart-circle-plus" })} />
-                                    <span>{ if *contribution_submitting { "提交中..." } else { "提交" } }</span>
-                                </button>
-                            </div>
-                            if let Some((msg, is_err)) = (*contribution_feedback).clone() {
-                                if is_err {
-                                    <div class={modal_error_class}>{ msg }</div>
+                                <div class="flex justify-end pt-1">
+                                    <button type="submit" class={primary_btn_class} disabled={*wish_submitting}>
+                                        <i aria-hidden="true" class={classes!("fas", if *wish_submitting { "fa-spinner animate-spin" } else { "fa-paper-plane" })} />
+                                        <span>{ if *wish_submitting { "提交中..." } else { "提交" } }</span>
+                                    </button>
+                                </div>
+                                if let Some((msg, is_err)) = (*wish_feedback).clone() {
+                                    if is_err {
+                                        <div role="alert" class={modal_error_class}>{ msg }</div>
+                                    }
                                 }
-                            }
+                            </fieldset>
                         </form>
                     </div>
                 </div>
@@ -1372,8 +864,9 @@ pub fn llm_access_page() -> Html {
                 <div
                     class={modal_overlay_class}
                     role="dialog"
+                    aria-label="赞助站点"
                     aria-modal="true"
-                    onclick={{ let m = active_modal.clone(); Callback::from(move |_: MouseEvent| m.set(ActiveModal::None)) }}
+                    onclick={close_modal.clone()}
                 >
                     <div
                         class={modal_card_class}
@@ -1383,10 +876,11 @@ pub fn llm_access_page() -> Html {
                             <h2 class="m-0 font-serif text-xl font-normal text-[var(--text)]">{ "请站长喝杯咖啡" }</h2>
                             <button
                                 type="button"
+                                aria-label="关闭"
                                 class={secondary_btn_class}
-                                onclick={{ let m = active_modal.clone(); Callback::from(move |_| m.set(ActiveModal::None)) }}
+                                onclick={close_modal.clone()}
                             >
-                                <i class="fas fa-xmark" />
+                                <i aria-hidden="true" class="fas fa-xmark" />
                             </button>
                         </div>
                         <p class="m-0 mt-2 text-sm leading-relaxed text-[var(--muted)]">
@@ -1395,63 +889,65 @@ pub fn llm_access_page() -> Html {
                         <p class="m-0 mt-2 font-mono text-[11px] text-[var(--muted)]">
                             { "填写邮箱 → 收到付款说明 → 付款后回复邮件 → 上墙" }
                         </p>
-                        <form class="mt-4 grid gap-3" onsubmit={on_submit_sponsor}>
-                            <div class="grid gap-3 sm:grid-cols-2">
+                        <form onsubmit={on_submit_sponsor}>
+                            <fieldset class="mt-4 grid min-w-0 gap-3" disabled={*sponsor_submitting}>
+                                <div class="grid gap-3 sm:grid-cols-2">
+                                    <label class="text-sm">
+                                        <span class="font-mono text-xs text-[var(--muted)]">{ "邮箱" }</span>
+                                        <input
+                                            type="email"
+                                            placeholder="you@example.com"
+                                            class={ic}
+                                            value={(*sponsor_email).clone()}
+                                            required=true
+                                            oninput={{ let s = sponsor_email.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
+                                        />
+                                    </label>
+                                    <label class="text-sm">
+                                        <span class="font-mono text-xs text-[var(--muted)]">{ "名字（可选）" }</span>
+                                        <input
+                                            type="text"
+                                            placeholder="显示名字"
+                                            class={ic}
+                                            value={(*sponsor_display_name).clone()}
+                                            oninput={{ let s = sponsor_display_name.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
+                                        />
+                                    </label>
+                                </div>
                                 <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "邮箱" }</span>
-                                    <input
-                                        type="email"
-                                        placeholder="you@example.com"
-                                        class={ic}
-                                        value={(*sponsor_email).clone()}
-                                        required=true
-                                        oninput={{ let s = sponsor_email.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                    />
-                                </label>
-                                <label class="text-sm">
-                                    <span class="font-mono text-xs text-[var(--muted)]">{ "名字（可选）" }</span>
+                                    <span class="font-mono text-xs text-[var(--muted)]">{ "GitHub ID（可选）" }</span>
                                     <input
                                         type="text"
-                                        placeholder="显示名字"
+                                        placeholder="ackingliu"
                                         class={ic}
-                                        value={(*sponsor_display_name).clone()}
-                                        oninput={{ let s = sponsor_display_name.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
+                                        value={(*sponsor_github_id).clone()}
+                                        oninput={{ let s = sponsor_github_id.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
                                     />
                                 </label>
-                            </div>
-                            <label class="text-sm">
-                                <span class="font-mono text-xs text-[var(--muted)]">{ "GitHub ID（可选）" }</span>
-                                <input
-                                    type="text"
-                                    placeholder="ackingliu"
-                                    class={ic}
-                                    value={(*sponsor_github_id).clone()}
-                                    oninput={{ let s = sponsor_github_id.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlInputElement>() { s.set(t.value()); } }) }}
-                                />
-                            </label>
-                            <label class="text-sm">
-                                <span class="font-mono text-xs text-[var(--muted)]">{ "留言" }</span>
-                                <textarea
-                                    rows="3"
-                                    placeholder="想对站点说的话"
-                                    class={ic_mono_xs}
-                                    value={(*sponsor_message).clone()}
-                                    required=true
-                                    oninput={{ let s = sponsor_message.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
-                                />
-                            </label>
-                            <div class="flex items-center justify-between gap-3 pt-1">
-                                <span class="font-mono text-[11px] text-[var(--muted)]">{ "邮箱不会公开" }</span>
-                                <button type="submit" class={primary_btn_class} disabled={*sponsor_submitting}>
-                                    <i class={classes!("fas", if *sponsor_submitting { "fa-spinner animate-spin" } else { "fa-mug-hot" })} />
-                                    <span>{ if *sponsor_submitting { "提交中..." } else { "提交" } }</span>
-                                </button>
-                            </div>
-                            if let Some((msg, is_err)) = (*sponsor_feedback).clone() {
-                                if is_err {
-                                    <div class={modal_error_class}>{ msg }</div>
+                                <label class="text-sm">
+                                    <span class="font-mono text-xs text-[var(--muted)]">{ "留言" }</span>
+                                    <textarea
+                                        rows="3"
+                                        placeholder="想对站点说的话"
+                                        class={ic_mono_xs}
+                                        value={(*sponsor_message).clone()}
+                                        required=true
+                                        oninput={{ let s = sponsor_message.clone(); Callback::from(move |e: InputEvent| { if let Some(t) = e.target_dyn_into::<HtmlTextAreaElement>() { s.set(t.value()); } }) }}
+                                    />
+                                </label>
+                                <div class="flex items-center justify-between gap-3 pt-1">
+                                    <span class="font-mono text-[11px] text-[var(--muted)]">{ "邮箱不会公开" }</span>
+                                    <button type="submit" class={primary_btn_class} disabled={*sponsor_submitting}>
+                                        <i aria-hidden="true" class={classes!("fas", if *sponsor_submitting { "fa-spinner animate-spin" } else { "fa-mug-hot" })} />
+                                        <span>{ if *sponsor_submitting { "提交中..." } else { "提交" } }</span>
+                                    </button>
+                                </div>
+                                if let Some((msg, is_err)) = (*sponsor_feedback).clone() {
+                                    if is_err {
+                                        <div role="alert" class={modal_error_class}>{ msg }</div>
+                                    }
                                 }
-                            }
+                            </fieldset>
                         </form>
                     </div>
                 </div>

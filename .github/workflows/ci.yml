@@ -54,7 +54,7 @@ jobs:
       - name: Check integration scripts with local fakes
         run: |
           for file in scripts/ci_rust_toolchain_channel.sh scripts/init_public_build_submodules.sh \
-            scripts/prepare_llm_access_cloud_release.sh scripts/release_llm_access_cloud_{antigravity,opencode}_only.sh
+            scripts/prepare_llm_access_cloud_release.sh scripts/release_llm_access_cloud_opencode_only.sh
           do
             bash -n "$file"
           done

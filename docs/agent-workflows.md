@@ -71,9 +71,6 @@ Use the following skill (`skills/<name>/SKILL.md`, symlinked under
   `kiro-outlook-prism-onboarder`
 - Automating pickup-code ZIP retrieval from plus.keria.cc.cd:
   `keria-plus-pickup`
-- Submitting or approving pending LLM Gateway account contributions in bulk:
-  `submitting-llm-gateway-account-batches`,
-  `approving-llm-gateway-account-batches`
 - Rotating GitHub/Google account passwords or drafting GitHub suspension appeals:
   `github-password-rotator`, `google-password-rotator`,
   `github-account-suspension-appeal`
@@ -95,8 +92,9 @@ When writing/updating article records:
   - use `LB7666` for content explicitly marked as personal/brand output
 
 ## Worker Architecture
-Three background AI workers run as Codex agents, spawned by the backend via
-`mpsc` channels and shell runner scripts:
+The backend starts the three workers in `crates/workers` via `mpsc`
+channels and shell runners. `crates/worker-runtime` shares process deadlines,
+output bounds and temporary file cleanup. The workers use the local Codex CLI.
 
 | Worker | Runner Script | Skill | DB |
 |---|---|---|---|

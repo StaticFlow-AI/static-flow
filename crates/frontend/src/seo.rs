@@ -631,7 +631,7 @@ pub fn apply_route_seo(route: Option<&Route>) {
         Route::LlmAccessGuide => {
             apply_common_seo(
                 "LLM Access Guide · StaticFlow",
-                "Codex 接入说明、feature 清单与本地配置辅助页面。",
+                "用 Responses 或 Messages 接入 Kiro，复制适用于普通响应和流式输出的请求示例。",
                 &canonical_url,
                 "website",
                 "index,follow",
@@ -667,7 +667,7 @@ pub fn apply_route_seo(route: Option<&Route>) {
         Route::LlmAccessQuotaStatus => {
             apply_common_seo(
                 "限额状态 · StaticFlow",
-                "查看所有 LLM Gateway 账号的限额详情、Plan 类型与剩余配额。",
+                "查看 Kiro 账号池状态和可用的 API 接入方式。",
                 &canonical_url,
                 "website",
                 "noindex,follow",

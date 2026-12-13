@@ -8,7 +8,7 @@
 > **讨论范围**: 本文只讨论 `llm-access` usage event 的生产、journal、
 > worker 消费、DuckDB summary segment 下沉、detail pack 存储、segment
 > catalog 和基于 catalog 的查询加速。
-> Codex/Kiro 协议转换、账号刷新、代理解析、前端视觉交互不在本文展开。
+> Kiro 协议转换、账号刷新、代理解析、前端视觉交互不在本文展开。
 >
 > **控制面现状**: 截至 `2026-05-16`，live control plane 已切到 Neon；
 > `/mnt/llm-access/control/llm-access.sqlite3` 只保留作回退快照。本文的
@@ -27,7 +27,7 @@
 
 生产 `llm-access` 的 usage 数据有两个互相冲突的要求。
 
-第一，写入路径必须足够轻。网关热路径在处理 Codex/Kiro 请求时会生成 usage
+第一，写入路径必须足够轻。网关热路径在处理 Kiro 请求时会生成 usage
 event，但不能因为明细分析库的 I/O 或扫描成本拖慢用户请求。
 
 第二，查询路径必须覆盖完整历史。公开 usage 页面、admin usage 页面和 Kiro
@@ -404,7 +404,7 @@ segment_id + key_id + provider_type
 |---|---|---|
 | `segment_id` | 所属 archive segment | join `usage_segments` |
 | `key_id` | gateway key ID | key 过滤 |
-| `provider_type` | `kiro`、`codex` 等 provider | provider 过滤 |
+| `provider_type` | `kiro`、`cursor` 等 provider | provider 过滤 |
 | `row_count` | 该 segment 内该 key/provider 的事件数 | 匹配 count |
 | `input_uncached_tokens` | 聚合 token | key 汇总 |
 | `input_cached_tokens` | 聚合 token | key 汇总 |

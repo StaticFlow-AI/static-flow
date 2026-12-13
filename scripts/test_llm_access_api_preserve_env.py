@@ -33,7 +33,7 @@ set -eu
 printf 'cargo %s\\n' "$*" >> "$MOCK_LOG"
 if [[ "$1" == build ]]; then
   mkdir -p "$CARGO_TARGET_DIR/release"
-  for bin in llm-access llm-access-usage-worker llm-access-codex-image; do
+  for bin in llm-access llm-access-usage-worker; do
     printf '#!/bin/sh\\nexit 0\\n' > "$CARGO_TARGET_DIR/release/$bin"
     chmod 755 "$CARGO_TARGET_DIR/release/$bin"
   done
@@ -111,15 +111,12 @@ fi
         assert len(uploads) == 2
         if preserve == '1':
             assert any(name.startswith('llm-access.mock-') for name in staged)
-            assert not any(name.startswith(('llm-access-neon.env.', 'llm-access-usage-worker.',
-                                            'llm-access-codex-image.')) for name in staged), staged
-            assert not any('neon.env' in line or 'usage-worker.' in line or
-                           'codex-image.' in line for line in uploads)
+            assert not any(name.startswith(('llm-access-neon.env.', 'llm-access-usage-worker.')) for name in staged), staged
+            assert not any('neon.env' in line or 'usage-worker.' in line for line in uploads)
             assert 'LLM_ACCESS_STAGED_NEON_ENV=/dev/null/no-staged-env' in activation
             assert '--bin llm-access' in next(line for line in lines if line.startswith('cargo build'))
         else:
             assert any(name.startswith('llm-access-neon.env.') for name in staged)
             assert any(name.startswith('llm-access-usage-worker.') for name in staged)
-            assert any(name.startswith('llm-access-codex-image.') for name in staged)
             assert 'LLM_ACCESS_STAGED_NEON_ENV=' not in activation
         print(f'mocked API release preserve_runtime_env={preserve}: passed')

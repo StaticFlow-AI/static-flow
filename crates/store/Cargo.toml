@@ -6,17 +6,15 @@ edition = "2021"
 [lints]
 workspace = true
 
+[lib]
+# No unit-test module. Avoid linking an empty LanceDB test executable.
+test = false
+
 [dependencies]
-anyhow = { workspace = true }
-bytes = { workspace = true }
-chrono = { workspace = true }
-fs2 = "0.4"
-futures = { workspace = true }
-rand = "0.8"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { workspace = true }
-static-flow-embedding = { path = "../embedding" }
+static-flow-content-store = { path = "../content-store" }
+static-flow-gateway-archive = { path = "../gateway-archive" }
+static-flow-interactive-store = { path = "../interactive-store" }
 static-flow-lance = { workspace = true }
-static-flow-shared = { path = "../shared" }
-tokio = { workspace = true }
-tracing = "0.1"
+static-flow-music-store = { path = "../music-store" }
+static-flow-table-maintenance = { path = "../table-maintenance" }
+static-flow-workflow-store = { path = "../workflow-store" }

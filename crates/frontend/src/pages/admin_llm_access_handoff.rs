@@ -91,8 +91,8 @@ mod tests {
 
     #[test]
     fn llm_access_frontend_url_joins_console_destination() {
-        let url = llm_access_frontend_url("/console/usage/codex");
-        assert!(url.ends_with("/console/usage/codex"));
+        let url = llm_access_frontend_url("/console/usage/kiro");
+        assert!(url.ends_with("/console/usage/kiro"));
         assert!(!url.contains("//console"));
     }
 }

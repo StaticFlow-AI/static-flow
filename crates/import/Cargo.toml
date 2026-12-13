@@ -1,0 +1,24 @@
+[package]
+name = "static-flow-import"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Markdown, front matter and image preparation for content ingestion"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+gray_matter = "0.2"
+image = { workspace = true }
+resvg = "0.45"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+static-flow-shared = { path = "../shared" }
+tracing = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

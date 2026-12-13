@@ -18,3 +18,6 @@ lance = { workspace = true }
 lance-file = { workspace = true }
 lance-table = { workspace = true }
 lancedb = { workspace = true }
+# Arrow IPC disables Zstd defaults. Keep the same legacy decoding and dictionary
+# support as the gateway so host builds and workspace tests reuse the codec.
+zstd = "0.13"

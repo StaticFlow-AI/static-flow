@@ -8,6 +8,7 @@ publish = false
 workspace = true
 
 [dependencies]
+static-flow-access-contracts = { path = "../access-contracts" }
 # 使用 workspace 级别的依赖版本
 yew = { workspace = true }
 yew-router = { workspace = true }
@@ -26,7 +27,7 @@ web-sys = { workspace = true, features = [
   "HtmlElement", "HtmlSelectElement", "CssStyleDeclaration", "TouchEvent", "TouchList", "Touch", "History",
   "DomTokenList", "DomRect", "Navigator", "HtmlTextAreaElement", "Selection", "Range", "Node", "HtmlButtonElement",
   "Event", "MessageEvent", "EventSource", "HtmlAudioElement", "MediaError", "HtmlInputElement",
-  "ClipboardEvent", "DataTransfer",
+  "ClipboardEvent", "DataTransfer", "AbortController", "AbortSignal",
   "TimeRanges", "File", "Blob", "FileList", "FormData",
   "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit"
 ] }
@@ -41,5 +42,4 @@ static-flow-media-types = { path = "../media-types" }
 [features]
 default = ["local-media"]
 local-media = []
-legacy-llm-admin = []
 mock = []

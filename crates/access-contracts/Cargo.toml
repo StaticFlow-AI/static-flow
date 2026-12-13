@@ -1,0 +1,12 @@
+[package]
+name = "static-flow-access-contracts"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Public gateway account status, usage, and submission contracts"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }

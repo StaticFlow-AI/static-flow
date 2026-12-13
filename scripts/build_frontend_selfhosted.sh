@@ -74,13 +74,6 @@ if [[ "$FRONTEND_DEFAULT_FEATURES" == "0" ]]; then
   TRUNK_ARGS+=(--no-default-features)
 fi
 EFFECTIVE_FEATURES="$FRONTEND_FEATURES"
-if [[ "${STATICFLOW_ENABLE_LEGACY_LLM_ADMIN:-}" == "1" ]]; then
-  if [[ -n "$EFFECTIVE_FEATURES" ]]; then
-    EFFECTIVE_FEATURES="$EFFECTIVE_FEATURES,legacy-llm-admin"
-  else
-    EFFECTIVE_FEATURES="legacy-llm-admin"
-  fi
-fi
 if [[ -n "$EFFECTIVE_FEATURES" ]]; then
   TRUNK_ARGS+=(--features "$EFFECTIVE_FEATURES")
 fi

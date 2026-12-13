@@ -1,0 +1,21 @@
+[package]
+name = "static-flow-gateway-archive"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Historical gateway data and local migration readers"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+fs2 = "0.4"
+futures = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { workspace = true }
+static-flow-lance = { workspace = true }
+tokio = { workspace = true }
+tracing = "0.1"
+static-flow-table-maintenance = { path = "../table-maintenance" }

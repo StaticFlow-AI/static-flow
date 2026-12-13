@@ -9,10 +9,10 @@ and publication. Keep updates focused on findings and decisions.
 - StaticFlow owns the public site, Axum services, Yew UI, CLI, workers,
   mirrored HTTP contracts and release integration. See the
   [crate and dependency map](docs/architecture.md).
-- The private `deps/llm-access` repository owns providers and the live
+- The independent `deps/llm-access` repository owns providers and the live
   `apps/llm-access-frontend` console. Yew gateway-admin routes hand off to it.
-  Read its own `AGENTS.md` and use `git -C deps/llm-access`. Keep private
-  implementation out of this workspace. Change and verify both sides of a
+  Read its own `AGENTS.md` and use `git -C deps/llm-access`. Keep provider
+  implementations in that workspace. Change and verify both sides of a
   shared contract together.
 - Follow [worker and publishing rules](docs/agent-workflows.md) for skills,
   author defaults and Xiaohongshu copy, images and comments. Keep worker
@@ -56,6 +56,6 @@ cutover. Use temporary databases and fake peers. Avoid live data in tests.
   local `main` unless instructed otherwise. Publication and deployment need
   separate authorization. A normal push to `main` can deploy the frontend.
   Follow the [CI-only procedure](docs/development.md#publication) when requested.
-- Commit and verify child repositories before parent gitlinks. Follow the
-  [private direct-main rules](docs/development.md#private-workspace) while
-  private hosted Actions remain unavailable.
+- Publish and verify child repositories before changing parent gitlinks.
+  Require green Linux CI at the exact `llm-access` commit before recording it.
+  See [integration order](docs/development.md#llm-access-integration).

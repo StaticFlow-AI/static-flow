@@ -498,10 +498,6 @@ pub fn create_router(state: AppState) -> Router {
             "/api/llm-gateway/public-page",
             any(crate::llm_access_admin_proxy::proxy_public_request),
         )
-        .route(
-            "/api/llm-gateway/model-catalog.json",
-            any(crate::llm_access_admin_proxy::proxy_public_request),
-        )
         .route("/api/llm-gateway/status", any(crate::llm_access_admin_proxy::proxy_public_request))
         .route(
             "/api/llm-gateway/public-usage/query",
@@ -512,23 +508,11 @@ pub fn create_router(state: AppState) -> Router {
             any(crate::llm_access_admin_proxy::proxy_public_request),
         )
         .route(
-            "/api/llm-gateway/account-contributions",
-            any(crate::llm_access_admin_proxy::proxy_public_request),
-        )
-        .route(
             "/api/llm-gateway/sponsors",
             any(crate::llm_access_admin_proxy::proxy_public_request),
         )
         .route(
             "/api/llm-gateway/token-requests/submit",
-            any(crate::llm_access_admin_proxy::proxy_public_request),
-        )
-        .route(
-            "/api/llm-gateway/account-contribution-requests/submit",
-            any(crate::llm_access_admin_proxy::proxy_public_request),
-        )
-        .route(
-            "/api/llm-gateway/account-contribution-requests/batch-submit",
             any(crate::llm_access_admin_proxy::proxy_public_request),
         )
         .route(
@@ -541,7 +525,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/api/llm-gateway/*path", any(crate::llm_access_admin_proxy::proxy_public_request))
         .route("/api/kiro-gateway/*path", any(crate::llm_access_admin_proxy::proxy_public_request))
-        .route("/api/codex-gateway/*path", any(crate::llm_access_admin_proxy::proxy_public_request))
+        .route("/v1/responses", post(crate::llm_access_admin_proxy::proxy_public_request))
         .route("/api/llm-access/*path", any(crate::llm_access_admin_proxy::proxy_public_request))
         .route("/admin/llm-gateway", get(seo::seo_spa_shell))
         .route("/admin/llm-gateway/monitor", get(seo::seo_spa_shell))

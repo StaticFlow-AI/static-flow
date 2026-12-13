@@ -2,12 +2,10 @@
 
 mod cli;
 mod commands;
-mod db;
-mod schema;
-mod utils;
-
 use anyhow::Result;
 use clap::Parser;
+use sf_cli::{schema, utils};
+use static_flow_table_admin::db;
 use tracing_subscriber::EnvFilter;
 
 const DEFAULT_LOG_FILTER: &str =

@@ -17,10 +17,8 @@ Files:
 - `staticflow-backend-slot.env.example`
 - `llm-access.service.template`
 - `llm-access-usage-worker.service.template`
-- `llm-access-codex-image.service.template`
 - `llm-access-opencode.service.template`
 - `llm-access-cursor.service.template`
-- `llm-access-antigravity.service.template`
 - `llm-access-oauth.service.template`
 - `llm-access-monitor.service.template`
 - `llm-access-juicefs.mount.template`
@@ -78,13 +76,11 @@ Storage model:
   `llm_usage_segment_key_rollups`
 - packed usage details: `/mnt/llm-access-usage/details/packs/...`
 - hot usage journal: `/var/lib/staticflow/llm-access/usage-journal`
-- main Codex/Kiro gateway & shared admin bind: `127.0.0.1:19080`
+- main Kiro gateway & shared admin bind: `127.0.0.1:19080`
 - usage query worker bind: `127.0.0.1:19081`
-- Codex image gateway bind: `127.0.0.1:19082`
 - OpenCode decision gateway bind: `127.0.0.1:19085`
 - Cursor/Grok data-plane & admin bind: `127.0.0.1:19090`
 - host/process resource monitor bind: `127.0.0.1:19092`
-- Antigravity data-plane & admin bind: `127.0.0.1:19095`
 - loopback OAuth manager bind: `127.0.0.1:19194`
 - control JuiceFS cache dir: `/var/cache/juicefs/llm-access`
 - usage JuiceFS cache dir: `/var/cache/juicefs/llm-access-usage`
@@ -105,15 +101,13 @@ Neon Postgres.
 The GeoIP MMDB is a rebuildable local cache and should stay on the VM block
 disk, not under `/mnt/llm-access`.
 
-`llm-access-cursor.service` (`:19090`), `llm-access-antigravity.service`
-(`:19095`), and `llm-access-opencode.service` (`:19085`) are thin standalone
-provider data planes. Public Cursor and Antigravity requests enter Caddy under
-`/api/cursor-gateway/v1/*` and `/api/antigravity-gateway/v1/*` (stripped to
-`/v1/*` before forwarding), while OpenCode runs on loopback as the primary Kiro
-Thinking Guard decision gateway (`jev-1.13-free`). None of their `/admin/*`
-routes or `llm-access-oauth.service` (`:19194`) / `llm-access-monitor.service`
-(`:19092`) are exposed publicly; operators reach them through local pb-mapper
-subscriptions or authenticated SSH loopback tunnels. Each data plane reads the
+`llm-access-cursor.service` (`:19090`) handles Cursor and Grok Build.
+Caddy strips the `/api/cursor-gateway` prefix before forwarding `/v1/*`.
+`llm-access-opencode.service` (`:19085`) is a private decision gateway
+for Kiro Thinking Guard (`jev-1.13-free`). Keep the `/admin/*` routes,
+`llm-access-oauth.service` (`:19194`) and `llm-access-monitor.service`
+(`:19092`) private. Operators reach them through local pb-mapper subscriptions
+or authenticated SSH loopback tunnels. Each data plane reads the
 shared Neon control plane (plus Valkey request cache) and appends terminal usage
 to the same local hot journal consumed by `llm-access-usage-worker`.
 
@@ -121,10 +115,8 @@ Each cloud unit stays independently deployable via its targeted script:
 
 - `scripts/release_llm_access_cloud_api_only.sh` (`llm-access.service`)
 - `scripts/release_llm_access_cloud_worker_only.sh` (`llm-access-usage-worker.service`)
-- `scripts/release_llm_access_cloud_codex_image_only.sh` (`llm-access-codex-image.service`)
 - `scripts/release_llm_access_cloud_opencode_only.sh` (`llm-access-opencode.service`)
 - `scripts/release_llm_access_cloud_cursor_only.sh` (`llm-access-cursor.service`)
-- `scripts/release_llm_access_cloud_antigravity_only.sh` (`llm-access-antigravity.service` + `llm-access-oauth.service`)
 
 Bundle rendering and template validation:
 

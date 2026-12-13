@@ -16,11 +16,10 @@ CHILD_REVISION="$(git -C "$LLM_ACCESS_DIR" rev-parse HEAD)"
 BUILD_JOBS="${BUILD_JOBS:-4}"
 cd "$LLM_ACCESS_DIR"
 # Run the workspace tests with an isolated TEST_POSTGRES_URL and Clippy before
-# invoking this release. Separate builds prevent Cursor features entering AG.
+# invoking this release.
 cargo build -p llm-access --bin llm-access --bin llm-access-usage-worker --release --locked --jobs "$BUILD_JOBS"
 cargo build -p llm-access-cursor --release --locked --jobs "$BUILD_JOBS"
 cargo build -p llm-access-oauth --release --locked --jobs "$BUILD_JOBS"
-cargo build -p llm-access-antigravity --release --locked --jobs "$BUILD_JOBS"
 RELEASE_ID="$(date -u +%Y%m%dT%H%M%SZ)-${CHILD_REVISION:0:12}-managed"
 STAGE="$ROOT_DIR/tmp/llm-access-cloud-release/$RELEASE_ID"
 mkdir -p "$STAGE"
@@ -29,7 +28,7 @@ import hashlib,json,shutil,sys
 from pathlib import Path
 source,stage=map(Path,sys.argv[1:3])
 manifest={'child_revision':sys.argv[3],'binaries':{}}
-for name in ('llm-access','llm-access-usage-worker','llm-access-cursor','llm-access-antigravity','llm-access-oauth'):
+for name in ('llm-access','llm-access-usage-worker','llm-access-cursor','llm-access-oauth'):
     shutil.copy2(source/name,stage/name)
     manifest['binaries'][name]=hashlib.sha256((stage/name).read_bytes()).hexdigest()
 (stage/'manifest.json').write_text(json.dumps(manifest,indent=2))

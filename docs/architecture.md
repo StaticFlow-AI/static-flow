@@ -8,21 +8,32 @@ for live data and routing.
 ## Source tree
 
 ```text
-# Public workspace crates (12) — all under crates/
-crates/frontend/                  Yew/WASM public site + site admin. LLM/Kiro/Codex
-                                  `/admin/{llm,kiro}-gateway*` routes are handoff
-                                  pages unless STATICFLOW_ENABLE_LEGACY_LLM_ADMIN=1
-crates/shared/                    Shared domain types and compatibility facade
-crates/lance-storage/             Shared embedded engine, Blob v2, row IDs and text encodings
-crates/store/                     LanceDB-backed content, comments, and music stores
-crates/embedding/                 Text and image embedding services
-crates/backend/                   Axum HTTP server — handlers, routes, state, workers, email
-crates/cli/                       sf-cli binary — LanceDB write/query/embed/optimize workflows
-crates/media-service/             Local media streaming/processing service (sf-media :39085)
-crates/media-types/               Shared media type definitions
-crates/email-notifier/            Email notification utilities (package static-flow-email)
-crates/gateway/                   Pingora local ingress gateway (blue/green upstream switching)
-crates/runtime/                   Shared runtime utilities (logging, tracing, signal handling)
+# Workspace crates under crates/
+frontend/                Yew public site, admin and console links
+access-contracts/        Serializable types for the Yew and Axum API boundary
+gateway-client/          Streaming HTTP relay and path validation
+gateway/                 Pingora ingress and blue/green switching
+backend/                 Axum routes, handlers, application composition
+cli/                     sf-cli command dispatch and application workflows
+workers/                 Article, music and comment workers
+worker-runtime/          Process deadlines, cancellation, workspaces and output limits
+email-notifier/          Email transport
+geoip/                   Local address lookup and region cache
+runtime/                 Logging, tracing and shutdown
+shared/                  Shared domain types and compatibility exports
+lance-storage/           Embedded LanceDB, managed blobs and stable row IDs
+store/                   Compatibility exports for the domain stores
+content-store/           Articles, indexing, links and images
+interactive-store/       Interactive pages
+music-store/             Music catalogue and audio
+workflow-store/          Requests, comments, tasks and related state
+gateway-archive/         Historical gateway tables and archive maintenance
+table-maintenance/       Shared table inspection and optimization
+table-admin/             CLI table operations, schema and database maintenance
+import/                  Content ingestion and transformations
+embedding/               Text and image embeddings
+media-service/           Local streaming and processing
+media-types/             Media contract types
 
 # Non-crate directories
 skills/              Agent skill definitions (symlinked by .agents/skills & .claude/skills)
@@ -34,7 +45,7 @@ deployment-examples/ Active self-hosted & cloud systemd templates (systemd/) + l
 tools/               Third-party utility submodules (ncmdump-rs, pb-mapper)
 bin/                 Exported local binaries (ignored in git)
 patches/             Archived object_store patch
-deps/                Public dependency submodules + private llm-access workspace
+deps/                Tracked dependencies and the independent llm-access workspace
                      (live operator console: deps/llm-access/apps/llm-access-frontend)
 ```
 
@@ -46,20 +57,17 @@ It owns table creation, stable row IDs, managed Blob v2 reads and writes,
 column encoding and metadata updates. Its public re-exports give low-level
 queries the same Arrow and Lance types as the storage helpers.
 
-`sf-cli` uses the library directly for maintenance and goes through
-`static-flow-store` for domain operations. The Axum backend uses those same
-stores. The public `static_flow_store::storage` path stays available. The
+The CLI and backend share compiled storage libraries and domain stores.
+`static-flow-table-admin` owns the CLI table commands. The narrow
+`static-flow-table-maintenance` library is usable by other callers. The public `static_flow_store::storage` path stays available. The
 library has no dependency on app models, embedding, Axum or Yew. WASM builds
 stay outside this graph. See [shared host builds](development.md#shared-host-builds).
 
 ## Dependencies and integration peers
 
-StaticFlow tracks 11 Git submodules across `deps/`, `tools/`, and `patches/`.
-Five public build submodules are required to compile the workspace
-(`scripts/init_public_build_submodules.sh`), while the remaining six are
-an archived patch, optional runtime services, utilities, or the private `llm-access` workspace
-(which is a release input and integration peer, not a StaticFlow Cargo
-dependency).
+Initialize the five build dependencies using
+`scripts/init_public_build_submodules.sh`. Additional submodules supply
+optional services, tools or the independent LLM workspace.
 
 | Submodule | Path | Repository | Role |
 |---|---|---|---|
@@ -69,46 +77,34 @@ dependency).
 | ffmpeg-sidecar | `deps/ffmpeg-sidecar` | `acking-you/ffmpeg-sidecar` | Public build dep (media transcoding) |
 | jieba-rs | `deps/jieba-rs` | `StaticFlow-AI/jieba-rs` | Public build dep (Chinese tokenization) |
 | object_store | `patches/object_store` | `acking-you/arrow-rs-object-store` | Archived 0.12 patch, outside the current build graph |
-| llm-access | `deps/llm-access` | private `acking-you/llm-access` | Managed multi-provider LLM services + React console |
+| llm-access | `deps/llm-access` | `acking-you/llm-access` | Managed multi-provider LLM services + React console |
 | juicefs | `deps/juicefs` | `acking-you/juicefs` | Optional cloud JuiceFS client build source |
-| AntigravityManager | `deps/AntigravityManager` | `acking-you/AntigravityManager` | Optional local Antigravity OAuth/proxy manager (`:8045`) |
 | ncmdump-rs | `tools/ncmdump-rs` | `acking-you/ncmdump-rs` | Optional NCM/music ingestion CLI tool |
 | pb-mapper | `tools/pb-mapper` | `acking-you/pb-mapper` | Cloud-to-local TCP tunnel & relay utility |
 
-The public workspace uses local paths for its build dependencies. Run
-`scripts/init_public_build_submodules.sh` after cloning. The root manifest
-excludes `deps`. The private workspace is an integration peer. Authorized
-maintainers can initialize it with `git submodule update --init deps/llm-access`.
-Follow [the integration order](development.md#publication) before updating a gitlink.
+The root manifest excludes `deps/`. Follow the
+[integration order](development.md#llm-access-integration) when changing the
+[llm-access workspace](https://github.com/acking-you/llm-access) and its gitlink.
 
 ## Operator console
 
-The live operator console for Codex, Kiro, Cursor/Grok, Antigravity, and
-OpenCode keys, accounts, groups, fallback routing graphs, usage, host/process
-telemetry, moderation, model pricing, runtime config, and proxies is the React
-app in `deps/llm-access/apps/llm-access-frontend` (local `127.0.0.1:19191`,
-tmux `sf-llm-access-frontend`). Follow `deps/llm-access/AGENTS.md` for that
-work.
+Yew routes under `/admin/llm-gateway` and `/admin/kiro-gateway` hand off to
+the React console at `127.0.0.1:19191`. Administration stays on authenticated routes.
 
-Default StaticFlow Yew `/admin/llm-gateway*` and `/admin/kiro-gateway*` routes
-are handoff pages into that console. The old Yew admin
-(`crates/frontend/src/pages/admin_llm_gateway*.rs`,
-`admin_kiro_gateway*.rs`) is mounted only when the parent frontend is built
-with `STATICFLOW_ENABLE_LEGACY_LLM_ADMIN=1`.
+| Public page | Action |
+| --- | --- |
+| `/llm-access` | Copy the gateway base and manage public key requests. |
+| `/llm-access/help` | Build a Messages or Responses request and toggle SSE streaming. |
+| `/kiro-access` | Copy client settings for the OpenAI SDK or Claude Code. The old quota-status URL opens this view. |
+| `/llm-access/usage` | Query one key by time range. Changing the key clears the last result and cancels the request. |
 
-When the task is creating or editing a provider key, account, fallback route,
-or any other llm-access control-plane form:
+Both `/api/llm-gateway/v1` and `/api/kiro-gateway/v1` accept `/messages`
+and stateless `/responses`. The OpenAI SDK needs the `/v1` suffix. Claude
+Code appends `/v1/messages` to the gateway root automatically.
 
-- Edit `deps/llm-access/apps/llm-access-frontend`:
-  - Provider inventories (`/console/{codex,kiro,cursor,antigravity,opencode}/*`):
-    `src/console/pages/InventoryPage.tsx`
-  - Create dialogs: `TypedActionDialog` / `TypedValueFields` in
-    `src/console/components.tsx`
-  - Existing-key & fallback-graph edits: `src/console/key-editor.tsx`,
-    `src/console/fallback-editor.tsx`, `src/console/fallback-canvas.tsx`
-  - Account edits: `src/console/account-editor.tsx`
-  - Host resources, runtime settings, model pricing, proxies:
-    `src/console/pages/{SystemResourcesPage,SettingsPage,PricingPage,ProxiesPage}.tsx`
-- Do not treat the Yew pages as the live UI. A `/admin/kiro-gateway/keys` or
-  `/admin/llm-gateway/keys` URL in the browser is a handoff, not the form that
-  submits the JSON body.
+In `deps/llm-access/apps/llm-access-frontend/src/console` use
+`ConsoleApp.tsx` for navigation, `pages/InventoryPage.tsx` for Kiro,
+Cursor, Grok Build and OpenCode inventories, and `key-editor.tsx` and
+`fallback-editor.tsx` for key settings and routing. Grok Build belongs to the
+Cursor inventory. The review key selector uses `/admin/llm-gateway/review-keys`.
+The operator console has separate Rust and frontend checks in the child repository.

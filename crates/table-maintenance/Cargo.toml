@@ -1,0 +1,16 @@
+[package]
+name = "static-flow-table-maintenance"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Compaction, pruning and table access locks"
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+fs2 = "0.4"
+futures = { workspace = true }
+static-flow-lance = { workspace = true }
+tokio = { workspace = true }

@@ -1,10 +1,8 @@
 //! StaticFlow backend server binary.
 
-mod article_request_worker;
+use static_flow_workers::{article_request_worker, comment_worker, email, music_wish_worker};
 mod behavior_analytics;
-mod comment_worker;
-mod email;
-mod geoip;
+use static_flow_geoip as geoip;
 mod gpt2api_rs;
 mod handlers;
 mod health;
@@ -12,7 +10,6 @@ mod llm_access_admin_proxy;
 #[cfg(feature = "local-media")]
 mod media_proxy;
 mod memory_profiler;
-mod music_wish_worker;
 mod public_submit_guard;
 mod request_context;
 mod routes;

@@ -1,14 +1,3 @@
-#![cfg_attr(
-    not(feature = "legacy-llm-admin"),
-    allow(
-        dead_code,
-        unused_imports,
-        reason = "Admin-only API helpers and re-exports are only referenced when built with \
-                  --features legacy-llm-admin; LTO strips unreferenced symbols in default builds."
-    )
-)]
-
-use std::collections::BTreeMap;
 
 #[cfg(not(feature = "mock"))]
 use gloo_net::http::{Request, RequestBuilder};
@@ -18,131 +7,9 @@ use static_flow_shared::{Article, ArticleListItem};
 #[cfg(not(feature = "mock"))]
 use wasm_bindgen::JsValue;
 
-use crate::llm_gateway_contracts as llm_store;
 #[cfg(feature = "mock")]
 use crate::models;
 
-pub const DEFAULT_LLM_GATEWAY_CODEX_CLIENT_VERSION: &str = "0.144.1";
-
-fn default_codex_client_version() -> String {
-    DEFAULT_LLM_GATEWAY_CODEX_CLIENT_VERSION.to_string()
-}
-
-fn default_duckdb_usage_memory_limit_mib() -> u64 {
-    1024
-}
-
-fn default_duckdb_usage_checkpoint_threshold_mib() -> u64 {
-    16
-}
-
-fn default_usage_analytics_retention_days() -> u64 {
-    7
-}
-
-fn default_codex_weight_free() -> u64 {
-    1
-}
-
-fn default_codex_weight_plus() -> u64 {
-    10
-}
-
-fn default_codex_weight_pro5x() -> u64 {
-    50
-}
-
-fn default_codex_weight_pro20x() -> u64 {
-    200
-}
-
-fn default_codex_session_affinity_enabled() -> bool {
-    true
-}
-
-fn default_kiro_cache_snapshot_enabled() -> bool {
-    false
-}
-
-fn default_kiro_cache_snapshot_interval_seconds() -> u64 {
-    300
-}
-
-fn default_kiro_cache_snapshot_ttl_seconds() -> u64 {
-    24 * 60 * 60
-}
-
-fn default_codex_session_affinity_max_entries() -> u64 {
-    20_000
-}
-
-fn default_codex_session_affinity_ttl_seconds() -> u64 {
-    6 * 60 * 60
-}
-
-fn default_codex_fallback_affinity_enabled() -> bool {
-    true
-}
-
-fn default_codex_fallback_affinity_ttl_seconds() -> u64 {
-    30 * 60
-}
-
-fn default_codex_fallback_affinity_prefix_bytes() -> u64 {
-    4_096
-}
-
-fn default_codex_fallback_affinity_min_body_bytes() -> u64 {
-    128
-}
-
-fn default_usage_journal_max_file_bytes() -> u64 {
-    64 * 1024 * 1024
-}
-
-fn default_usage_journal_max_file_age_ms() -> u64 {
-    300_000
-}
-
-fn default_usage_journal_max_files() -> u64 {
-    128
-}
-
-fn default_usage_journal_block_target_uncompressed_bytes() -> u64 {
-    1024 * 1024
-}
-
-fn default_usage_journal_block_max_events() -> u64 {
-    1024
-}
-
-fn default_usage_journal_fsync_interval_ms() -> u64 {
-    250
-}
-
-fn default_usage_journal_zstd_level() -> i64 {
-    3
-}
-
-fn default_usage_journal_consumer_lease_ms() -> u64 {
-    300_000
-}
-
-fn default_usage_query_bind_addr() -> String {
-    "127.0.0.1:19081".to_string()
-}
-
-fn default_usage_query_base_url() -> String {
-    "http://127.0.0.1:19081".to_string()
-}
-
-fn default_kiro_context_usage_min_request_tokens() -> u64 {
-    15_000
-}
-
-fn default_kiro_compact_trigger_tokens() -> u64 {
-    780_000
-}
 
 // API base URL. Read at compile time from STATICFLOW_API_BASE and fall back
 // to the local development backend when the variable is absent.
@@ -155,9 +22,6 @@ pub const API_BASE: &str = match option_env!("STATICFLOW_API_BASE") {
 #[cfg(any(not(feature = "mock"), test))]
 const LOCAL_MEDIA_API_BASE_OVERRIDE: Option<&str> = option_env!("STATICFLOW_LOCAL_MEDIA_API_BASE");
 
-#[cfg(any(not(feature = "mock"), test))]
-const LLM_ACCESS_ADMIN_BASE_OVERRIDE: Option<&str> =
-    option_env!("STATICFLOW_LLM_ACCESS_ADMIN_BASE");
 
 #[cfg(feature = "mock")]
 pub const API_BASE: &str = "http://localhost:3000/api";
@@ -222,41 +86,8 @@ fn local_media_api_base() -> String {
     derive_local_media_api_base_from_api_base(API_BASE)
 }
 
-#[cfg(any(not(feature = "mock"), test))]
-fn llm_access_admin_base() -> String {
-    resolve_llm_access_admin_base(LLM_ACCESS_ADMIN_BASE_OVERRIDE, API_BASE)
-}
 
-#[cfg(any(not(feature = "mock"), test))]
-fn resolve_llm_access_admin_base(override_base: Option<&str>, api_base: &str) -> String {
-    if let Some(override_base) = override_base {
-        let trimmed = override_base.trim().trim_end_matches('/');
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-    }
 
-    derive_llm_access_admin_base_from_api_base(api_base)
-}
-
-#[cfg(any(not(feature = "mock"), test))]
-fn derive_llm_access_admin_base_from_api_base(api_base: &str) -> String {
-    let trimmed = api_base.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-
-    let without_trailing = trimmed.trim_end_matches('/');
-    if let Some(prefix) = without_trailing.strip_suffix("/api") {
-        return prefix.to_string();
-    }
-
-    if without_trailing.starts_with("http://") || without_trailing.starts_with("https://") {
-        return without_trailing.to_string();
-    }
-
-    without_trailing.to_string()
-}
 
 #[cfg(any(not(feature = "mock"), test))]
 fn derive_local_media_api_base_from_api_base(api_base: &str) -> String {
@@ -4812,14 +4643,63 @@ pub fn build_admin_article_request_ai_stream_url(request_id: &str) -> String {
     }
 }
 
+pub async fn fetch_admin_music_runtime_config() -> Result<MusicRuntimeConfig, String> {
+    #[cfg(feature = "mock")]
+    {
+        Ok(MusicRuntimeConfig {
+            play_dedupe_window_seconds: 60,
+            comment_rate_limit_seconds: 60,
+            list_default_limit: 20,
+        })
+    }
+
+    #[cfg(not(feature = "mock"))]
+    {
+        let url = format!("{}/admin/music-config", admin_base());
+        let response = api_get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {:?}", e))?;
+        if !response.ok() {
+            return Err(format!("HTTP error: {}", response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| format!("Parse error: {:?}", e))
+    }
+}
+
+pub async fn update_admin_music_runtime_config(
+    config: &MusicRuntimeConfig,
+) -> Result<MusicRuntimeConfig, String> {
+    #[cfg(feature = "mock")]
+    {
+        Ok(config.clone())
+    }
+
+    #[cfg(not(feature = "mock"))]
+    {
+        let url = format!("{}/admin/music-config", admin_base());
+        let response = api_post(&url)
+            .header("Content-Type", "application/json")
+            .json(config)
+            .map_err(|e| format!("Serialize error: {:?}", e))?
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {:?}", e))?;
+        if !response.ok() {
+            return Err(format!("HTTP error: {}", response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| format!("Parse error: {:?}", e))
+    }
+}
+
 mod llm;
 pub use llm::*;
-#[cfg(test)]
-use llm::{
-    build_admin_kiro_account_statuses_url, build_admin_kiro_cache_stats_url_for_ts,
-    build_admin_kiro_usage_event_detail_url, build_llm_gateway_model_catalog_url_for_ts,
-    merge_admin_codex_account_pages,
-};
 
 #[cfg(test)]
 mod tests;

@@ -96,9 +96,9 @@ ALLOW_DIRTY="${ALLOW_DIRTY:-0}"
 PREPARE_TARGET="${LLM_ACCESS_ACTIVATE_TARGET:-both}"
 PRESERVE_RUNTIME_ENV="${LLM_ACCESS_PRESERVE_RUNTIME_ENV:-0}"
 case "$PREPARE_TARGET" in
-  api | worker | image | cursor | both) ;;
+  api | worker | cursor | both) ;;
   *)
-    fail "unsupported prepare target: $PREPARE_TARGET (expected api, worker, image, cursor, or both)"
+    fail "unsupported prepare target: $PREPARE_TARGET (expected api, worker, cursor, or both)"
     ;;
 esac
 if [[ "$PRESERVE_RUNTIME_ENV" != "0" && "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
@@ -133,9 +133,6 @@ fi
 if [[ "$PREPARE_TARGET" != "cursor" && "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
   [[ -r "$LOCAL_NEON_ENV_FILE" ]] || fail "local llm-access runtime env is not readable: $LOCAL_NEON_ENV_FILE"
   require_env_file_var "$LOCAL_NEON_ENV_FILE" LLM_ACCESS_CONTROL_DATABASE_URL "local llm-access runtime env"
-  if [[ "$PREPARE_TARGET" == "image" || "$PREPARE_TARGET" == "both" ]]; then
-    require_env_file_var "$LOCAL_NEON_ENV_FILE" LLM_ACCESS_CODEX_IMAGE_CONTROL_DATABASE_URL "local llm-access runtime env"
-  fi
 fi
 if [[ "$ALLOW_DIRTY" != "1" ]] && [[ -n "$(git -C "$ROOT_DIR" status --porcelain --ignore-submodules=dirty)" ]]; then
   git -C "$ROOT_DIR" status --short --ignore-submodules=dirty >&2
@@ -289,27 +286,25 @@ fi
 
 log "running llm-access test suite"
 check_build_budget
-cargo test -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access -p llm-access-codex-image --jobs "$BUILD_JOBS"
+cargo test -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access --jobs "$BUILD_JOBS"
 
 log "running llm-access clippy"
 check_build_budget
-cargo clippy -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access -p llm-access-codex-image --no-deps --jobs "$BUILD_JOBS" -- -D warnings
+cargo clippy -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access --no-deps --jobs "$BUILD_JOBS" -- -D warnings
 
 log "building release binaries"
 check_build_budget
 if [[ "$PRESERVE_RUNTIME_ENV" == "1" ]]; then
   cargo build -p llm-access --bin llm-access --release --jobs "$BUILD_JOBS"
 else
-  cargo build -p llm-access -p llm-access-codex-image --release --jobs "$BUILD_JOBS"
+  cargo build -p llm-access --release --jobs "$BUILD_JOBS"
 fi
 
 API_BIN="$CARGO_TARGET_DIR/release/llm-access"
 WORKER_BIN="$CARGO_TARGET_DIR/release/llm-access-usage-worker"
-IMAGE_BIN="$CARGO_TARGET_DIR/release/llm-access-codex-image"
 [[ -x "$API_BIN" ]] || fail "built API binary not found or not executable: $API_BIN"
 if [[ "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
   [[ -x "$WORKER_BIN" ]] || fail "built usage worker binary not found or not executable: $WORKER_BIN"
-  [[ -x "$IMAGE_BIN" ]] || fail "built codex image binary not found or not executable: $IMAGE_BIN"
 fi
 
 GIT_COMMIT="$(git rev-parse HEAD)"
@@ -319,14 +314,12 @@ RELEASE_ID="${RELEASE_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$GIT_SHORT}"
 OUT_DIR="${LLM_ACCESS_RELEASE_OUT:-$ROOT_DIR/tmp/llm-access-cloud-release/$RELEASE_ID}"
 STAGED_BIN="$OUT_DIR/llm-access.$RELEASE_ID"
 STAGED_WORKER_BIN="$OUT_DIR/llm-access-usage-worker.$RELEASE_ID"
-STAGED_IMAGE_BIN="$OUT_DIR/llm-access-codex-image.$RELEASE_ID"
 STAGED_NEON_ENV="$OUT_DIR/llm-access-neon.env.$RELEASE_ID"
 MANIFEST="$OUT_DIR/release.$RELEASE_ID.env"
 SHA_FILE="$OUT_DIR/SHA256SUMS.$RELEASE_ID"
 RENDER_DIR="$OUT_DIR/rendered"
 STAGED_SERVICE_UNIT="$OUT_DIR/llm-access.service.release"
 STAGED_WORKER_SERVICE_UNIT="$OUT_DIR/llm-access-usage-worker.service.release"
-STAGED_IMAGE_SERVICE_UNIT="$OUT_DIR/llm-access-codex-image.service.release"
 STAGED_USAGE_MOUNT_SERVICE_UNIT="$OUT_DIR/juicefs-llm-access-usage.service.release"
 
 mkdir -p "$OUT_DIR"
@@ -337,20 +330,15 @@ chmod 0755 "$STAGED_BIN"
 API_BIN_SHA="$(sha256sum "$STAGED_BIN" | awk '{print $1}')"
 printf '%s  %s\n' "$API_BIN_SHA" "llm-access.$RELEASE_ID" >"$SHA_FILE"
 WORKER_BIN_SHA=""
-IMAGE_BIN_SHA=""
 if [[ "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
   cp "$WORKER_BIN" "$STAGED_WORKER_BIN"
-  cp "$IMAGE_BIN" "$STAGED_IMAGE_BIN"
   cp "$LOCAL_NEON_ENV_FILE" "$STAGED_NEON_ENV"
   cp "$RENDER_DIR/llm-access-usage-worker.service" "$STAGED_WORKER_SERVICE_UNIT"
-  cp "$RENDER_DIR/llm-access-codex-image.service" "$STAGED_IMAGE_SERVICE_UNIT"
   cp "$RENDER_DIR/juicefs-llm-access-usage.service" "$STAGED_USAGE_MOUNT_SERVICE_UNIT"
-  chmod 0755 "$STAGED_WORKER_BIN" "$STAGED_IMAGE_BIN"
+  chmod 0755 "$STAGED_WORKER_BIN"
   chmod 0600 "$STAGED_NEON_ENV"
   WORKER_BIN_SHA="$(sha256sum "$STAGED_WORKER_BIN" | awk '{print $1}')"
-  IMAGE_BIN_SHA="$(sha256sum "$STAGED_IMAGE_BIN" | awk '{print $1}')"
   printf '%s  %s\n' "$WORKER_BIN_SHA" "llm-access-usage-worker.$RELEASE_ID" >>"$SHA_FILE"
-  printf '%s  %s\n' "$IMAGE_BIN_SHA" "llm-access-codex-image.$RELEASE_ID" >>"$SHA_FILE"
 fi
 
 cat >"$MANIFEST" <<EOF
@@ -368,8 +356,6 @@ if [[ "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
 cat >>"$MANIFEST" <<EOF
 usage_worker_sha256=$WORKER_BIN_SHA
 usage_worker_binary=llm-access-usage-worker.$RELEASE_ID
-codex_image_sha256=$IMAGE_BIN_SHA
-codex_image_binary=llm-access-codex-image.$RELEASE_ID
 control_neon_env=llm-access-neon.env.$RELEASE_ID
 runtime_env=llm-access-neon.env.$RELEASE_ID
 EOF
@@ -391,8 +377,8 @@ ssh "${SSH_OPTS[@]}" "$GCP_DEST" "
 log "uploading release $RELEASE_ID to $GCP_DEST:$REMOTE_RELEASE_DIR"
 UPLOAD_FILES=("$STAGED_BIN" "$MANIFEST" "$SHA_FILE" "$STAGED_SERVICE_UNIT" "$REMOTE_SCRIPT")
 if [[ "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
-  UPLOAD_FILES+=("$STAGED_WORKER_BIN" "$STAGED_IMAGE_BIN" "$STAGED_NEON_ENV"
-    "$STAGED_WORKER_SERVICE_UNIT" "$STAGED_IMAGE_SERVICE_UNIT" "$STAGED_USAGE_MOUNT_SERVICE_UNIT")
+  UPLOAD_FILES+=("$STAGED_WORKER_BIN" "$STAGED_NEON_ENV"
+    "$STAGED_WORKER_SERVICE_UNIT" "$STAGED_USAGE_MOUNT_SERVICE_UNIT")
 fi
 scp "${SSH_OPTS[@]}" "${UPLOAD_FILES[@]}" "$GCP_DEST:$REMOTE_RELEASE_DIR/"
 
@@ -405,9 +391,8 @@ ssh "${SSH_OPTS[@]}" "$GCP_DEST" "
   ln -sfn llm-access.$RELEASE_ID llm-access.latest
   ln -sfn release.$RELEASE_ID.env release.latest.env
   if [ '$PRESERVE_RUNTIME_ENV' != 1 ]; then
-    chmod 0755 llm-access-usage-worker.$RELEASE_ID llm-access-codex-image.$RELEASE_ID
+    chmod 0755 llm-access-usage-worker.$RELEASE_ID
     ln -sfn llm-access-usage-worker.$RELEASE_ID llm-access-usage-worker.latest
-    ln -sfn llm-access-codex-image.$RELEASE_ID llm-access-codex-image.latest
     ln -sfn llm-access-neon.env.$RELEASE_ID llm-access-neon.env.latest
   fi
 "
@@ -435,7 +420,6 @@ Prepared llm-access cloud release:
   git_commit: $GIT_COMMIT
   api_sha256: $API_BIN_SHA
   usage_worker_sha256: $WORKER_BIN_SHA
-  codex_image_sha256: $IMAGE_BIN_SHA
   local_runtime_env: $LOCAL_NEON_ENV_FILE
   remote_dir: $REMOTE_RELEASE_DIR
 

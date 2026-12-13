@@ -24,12 +24,9 @@
 	path = deps/pingora
 	url = https://github.com/acking-you/pingora.git
 	branch = feat/static-flow
-[submodule "deps/AntigravityManager"]
-	path = deps/AntigravityManager
-	url = https://github.com/acking-you/AntigravityManager.git
 [submodule "deps/llm-access"]
 	path = deps/llm-access
-	url = git@github.com:acking-you/llm-access.git
+	url = https://github.com/acking-you/llm-access.git
 [submodule "deps/jieba-rs"]
 	path = deps/jieba-rs
 	url = https://github.com/StaticFlow-AI/jieba-rs.git

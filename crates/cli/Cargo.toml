@@ -4,14 +4,18 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lib]
+test = false
+
 [lints]
 workspace = true
 
 [dependencies]
+static-flow-table-admin = { path = "../table-admin" }
+static-flow-import = { path = "../import" }
 anyhow = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
-gray_matter = "0.2"
 image = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -21,15 +25,11 @@ static-flow-shared = { path = "../shared" }
 static-flow-store = { path = "../store" }
 static-flow-embedding = { path = "../embedding" }
 tokio = { workspace = true }
-walkdir = { workspace = true }
-futures = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 regex = "1"
-resvg = "0.45"
-rand = "0.8"
 lofty = "0.23"
 url = "2.5"
 
 [dev-dependencies]
-tempfile = "3.10"
+tempfile = { workspace = true }

@@ -12,6 +12,9 @@ local-media = ["dep:static-flow-media-types"]
 workspace = true
 
 [dependencies]
+static-flow-geoip = { path = "../geoip" }
+static-flow-workers = { path = "../workers" }
+static-flow-gateway-client = { path = "../gateway-client" }
 axum = { workspace = true, features = ["multipart"] }
 tower = { workspace = true }
 tower-http = { workspace = true }
@@ -23,12 +26,8 @@ tracing = { workspace = true }
 sha2 = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "multipart"] }
 chrono = { workspace = true }
-flate2 = "1.1"
-zstd = "0.13"
-maxminddb = "0.27"
 async-stream = "0.3"
 futures-util = "0.3"
-url = "2.5"
 urlencoding = "2.1"
 pulldown-cmark = { workspace = true }
 better_mimalloc_rs = { workspace = true }
@@ -41,16 +40,12 @@ rustc-demangle = "0.1"
 static-flow-shared = { path = "../shared" }
 static-flow-store = { path = "../store" }
 static-flow-runtime = { path = "../runtime" }
-static-flow-email = { path = "../email-notifier" }
 static-flow-media-types = { path = "../media-types", optional = true }
 base64 = "0.22.1"
 bytes = "1.10"
-hex = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 uuid = { version = "1.18", features = ["v4"] }
-rand = "0.8"
-xxhash-rust = { version = "0.8", features = ["xxh3"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-tempfile = "3.23"
+tempfile = { workspace = true }
 wiremock = "0.6"

@@ -142,7 +142,7 @@ private env files, not in tracked docs.
 
 - The request-path Valkey cache is separate from JuiceFS metadata. It only
   caches hot Postgres control-plane reads used during bearer auth, route
-  snapshot loading, runtime-config reads, Codex status snapshot reads,
+  snapshot loading, runtime-config reads,
   account-view selection, and selected-account auth hydration.
 - Local private request-cache config lives in `.local/common/valkey/lb7666.env`
   and must stay ignored by git with mode `0600`. Source it explicitly when
@@ -258,16 +258,11 @@ private env files, not in tracked docs.
 - Background provider status refresh should stay enabled on
   `llm-access.service` during normal production operation. Do not pin
   `LLM_ACCESS_BACKGROUND_STATUS_REFRESH_ENABLED=0` in the service unit unless
-  you are intentionally pausing periodic Codex/Kiro account-status refresh for
+  you are intentionally pausing periodic Kiro account-status refresh for
   incident mitigation.
-- The account-status scheduler defaults to **4 concurrent tasks** (configurable
-  `LLM_ACCESS_BACKGROUND_REFRESH_WORKERS=1..512`), with a queue of four tasks
-  per worker. Its old minimum of 32 prevented small-host tuning. The release
-  unit also sets 4; inspect effective systemd environment/drop-ins before
-  assuming a new binary has adopted that budget. Providers and accounts rotate
-  when the queue fills so a large Kiro inventory cannot starve Codex refreshes.
-  Inventory discovery remains every 60 seconds, and account refresh intervals
-  remain configured by the existing runtime policy.
+- Kiro refresh uses a bounded, rotating account inventory and owns its
+  tasks until completion or shutdown. Check the effective service settings
+  for `LLM_ACCESS_BACKGROUND_REFRESH_WORKERS` before changing capacity.
 - These are asynchronous background-task limits, not the Tokio worker threads
   that also serve foreground requests. Kiro authentication refresh is shared
   with foreground token renewal: keep its separate configured global limit
@@ -311,10 +306,6 @@ private env files, not in tracked docs.
   - node snapshot TTL: `120s`
 - Version one does not support multiple live `core` nodes. Do not deploy a
   second `core` node until the cluster-truth and failover design is upgraded.
-- The service-level background refresher is separate from the per-account
-  Codex "auto refresh" toggle in admin. The per-account toggle only controls
-  whether that account may use its `refresh_token` to renew auth when needed;
-  it does not replace the global periodic refresher.
 - Current cloud JuiceFS local cache uses:
   - control mount cache: `/var/cache/juicefs/llm-access`
   - usage mount cache: `/var/cache/juicefs/llm-access-usage`
@@ -401,44 +392,25 @@ apply independently.
 - Cloud `llm-access` on `127.0.0.1:19080` owns the shared and provider-neutral
   admin surfaces, including `/admin/llm-gateway/*`, `/admin/kiro-gateway/*`,
   usage, moderation, runtime configuration, and proxy configuration.
-- `/admin/llm-gateway/keys` without a provider filter is a shared inventory,
-  not a Codex-only list. Provider-specific consumers must send
-  `provider_type=codex|kiro|cursor|antigravity|opencode`; filtering happens before pagination and
-  summary aggregation. The console applies this in its shared key API helper.
+- List keys from the matching provider route at
+  `/admin/{kiro,cursor,opencode}-gateway/keys`. The operator console sends
+  requests to the corresponding control service.
 - Cloud `llm-access-cursor` on `127.0.0.1:19090` owns both the Cursor data plane
   and `/admin/cursor-gateway/*`. Its admin handlers reuse the shared Neon
   repositories and policy helpers; the main API does not mount duplicate
   Cursor handlers.
-- Cloud `llm-access-antigravity` on `127.0.0.1:19095` owns its independent data
-  plane and `/admin/antigravity-gateway/*`, including accounts, keys and groups.
 - Cloud `llm-access-opencode` on `127.0.0.1:19085` owns the decision data plane
   and `/admin/opencode-gateway/*`, including accounts, keys and groups.
   Release it with `scripts/release_llm_access_cloud_opencode_only.sh` after
   the shared schema and usage worker support its provider events. The script
   checks the deployed binary hash and `/version` revision, and confirms that
   the other LLM service processes were not restarted.
-- The production Kiro Thinking Guard reviewer key
-  `llm-key-70291ccd3cd2481d947298f2e3a921eb` first uses the private OpenCode
-  key `opencode-key-78c11ede5cbb42a091e80f74d8da4de0` and `jev-1.13-free`.
-  Its next node is the existing all-account Kiro review key
-  `kiro-key-fead81ecaab94a6f8713fcd06edb5941`, followed by its previous
-  review graph. The OpenCode account `opencode-review-personal` has a 16
-  request concurrency limit, a 60 RPM limit, and direct egress. The private
-  review key has moderation and full-request logging disabled. No account
-  restriction is set on either review pool key.
-- On 2026-11-07 a controlled source request
-  `llm-usage-60271b7a-2772-4654-b857-9bb2d8e54b7d` returned HTTP 200; its
-  reviewer record `llm-usage-1c5be383-29cc-4df3-9451-7468ef1a55cb` selected
-  Jev and recorded no duplicate provider tokens. Its OpenCode provider record
-  `llm-usage-9ce0120f-8d78-4250-b1a7-36605365e29b` carried review ID
-  `kiro-review-99b84e4a752a485fb25af325e9fc148f`, reported zero USD cost,
-  and retained no full request. The direct provider test
-  `llm-usage-cd9838cf-40ec-44d7-bdc6-d289552a8f25` also returned HTTP 200.
-  After these two tests, the OpenCode key and account rollups both showed
-  1,070 uncached input tokens and 94 output tokens (1,164 billable tokens).
-  Journal files are sealed on the configured 300-second age, so analytics
-  and charts can lag rollups. Reviewer and provider records are separate
-  Usage records for the same source request, not additional source failures.
+- Select an active private Kiro reviewer in `/console/system/runtime`.
+  Disable moderation, detailed request logging, Thinking Guard and auto-approval
+  on that reviewer. Its own settings can specify a private OpenCode decision key.
+  When configured, OpenCode runs first. Kiro handles a failed attempt.
+  Correlate the parent request, reviewer event and provider event by their
+  recorded IDs. A reviewer event and its provider event represent one decision.
   Admin Usage list and detail responses include `provider_type` so the console
   can display provider-specific account attempts and cost without guessing.
 - During the first rollout of migration 0126, an older API cannot decode the
@@ -448,8 +420,7 @@ apply independently.
 - The local console keeps the admin plane local-only. The
   `pbmapper-llm-access-aws` subscription exposes the main admin API at
   `127.0.0.1:19182`, while `pbmapper-llm-access-cursor-aws` exposes the Cursor
-  admin API at `127.0.0.1:19183`. The Antigravity subscription exposes its admin
-  API at `127.0.0.1:19195`. The OpenCode SSH tunnel exposes its admin API at
+  admin API at `127.0.0.1:19183`. The OpenCode SSH tunnel exposes its admin API at
   `127.0.0.1:19196`. Vite routes each provider-specific admin namespace to its
   matching local port and other `/admin/*` requests to `19182`.
 - `.local/pbmapper/llm-access-cursor.env` must contain the Cursor subscription's
@@ -508,16 +479,8 @@ deployment when the account still has quota above the configured threshold.
 - `llm-access-oauth.service` runs the independent OAuth binary on AWS at
   `127.0.0.1:19194`. Its unit is rendered from
   `deployment-examples/systemd/llm-access-oauth.service.template`.
-- `llm-access-antigravity.service` runs the independent Antigravity data plane
-  on AWS at `127.0.0.1:19095`. Release it with
-  `scripts/release_llm_access_cloud_antigravity_only.sh`; this script restarts
-  only Antigravity and the private OAuth manager.
-- Before the first manager deployment, update the main API and Cursor/Grok
-  service to the corresponding OAuth-enabled revision. Main API startup
-  applies migration 80, which registers
-  existing non-Kiro OAuth credentials without replacing account policy.
-- The manager calls the AWS-local admin origins `19080` and `19090`. It does
-  not need database credentials. If admin authentication is enabled, provide
+- The manager uses the Cursor and Grok Build admin service on `19090`.
+  It needs no database credentials. If admin authentication is enabled, provide
   `LLM_ACCESS_ADMIN_TOKEN` in a mode-0600 `/etc/llm-access/oauth.env` owned by
   `ts_user`; do not put the token in the unit or command line.
 - Keep this management listener on loopback. Forward local `19194` to AWS
@@ -768,7 +731,7 @@ while systemd units still look "active".
 Another trigger pattern is downstream relay latency on non-LLM routes that is
 much higher than StaticFlow's own route timings. Treat that as a likely stale
 or wedged cloud-side Caddy/pb-mapper connection state before changing
-StaticFlow backend code. For Codex/Kiro/NewAPI LLM latency, check cloud
+StaticFlow backend code. For Kiro API latency, check cloud
 `llm-access.service` and its DuckDB/JuiceFS state first; that path no longer
 traverses the local `sf-backend` pb-mapper tunnel.
 
@@ -820,15 +783,15 @@ If cloud-side restart does not restore service, continue debugging on the
 home/local machine side of the tunnel before changing Caddy config.
 
 
-### Managed accounts migration 91 and Antigravity releases
+### Managed accounts migration 91
 
 The managed-account schema is now owned by `llm_managed_accounts`; OAuth uses
 `managed_account_name`. Old binaries referencing `llm_cursor_accounts` must not
 run against schema 91. The first cutover uses
 `scripts/release_llm_access_cloud_managed_accounts.sh`, after workspace tests on
 an isolated Postgres database and zero-warning workspace Clippy. It stages API,
-usage-worker, Cursor, Antigravity and OAuth binaries, checks every SHA, then
-stops those five services for the schema change. Account credential digests,
+usage-worker, Cursor and OAuth binaries and verifies their hashes.
+The coordinated cutover pauses the affected services. Account credential digests,
 provider counts, OAuth bindings and referencing foreign-key counts must match
 before services start. Its release directory retains the exact old binaries,
 OAuth SQL functions, pre-migration fingerprint and activation result.
@@ -836,32 +799,3 @@ OAuth SQL functions, pre-migration fingerprint and activation result.
 On activation failure the coordinator restores schema names/functions before
 starting old binaries; never roll back only a binary across migration 91.
 After this first cutover, use the normal independent release scripts.
-Antigravity is built in its own Cargo invocation so workspace feature
-unification cannot bring Cursor providers into that executable.
-
-Caddy exposes `/api/antigravity-gateway/v1/*` through `127.0.0.1:19095`, with the
-same streaming timeouts as Cursor's separate `:19090` route. Validate and reload
-Caddy when adding this route; keep its process and the local Pingora gateway
-running. The local operator console provides `/console/antigravity/accounts`,
-`/console/antigravity/keys` and `/console/antigravity/groups`; keep all Antigravity
-admin routes off the public Caddy matcher.
-
-Migrations 92–93 subsequently introduced the independent `antigravity` key,
-group and usage provider, and seeded verified model reference prices. The
-one-time schema 91 → 93 release uses
-`scripts/release_llm_access_cloud_antigravity_admin.sh`. It verifies credential,
-quota and usage preservation and requires the Antigravity control-rollup backlog
-at `usage-journal/antigravity/control-rollups/{sealed,consuming}` to be empty.
-New API, usage worker, Cursor and OAuth readers start before the Antigravity
-producer. Once that producer starts, retain readers that understand the new
-provider and fix forward; do not restore old consumers over new usage events.
-Do not rerun either one-time migration coordinator on the current schema 93.
-
-For later changes confined to the Antigravity producer, build and replace only
-`llm-access-antigravity` and verify the running executable SHA plus unchanged
-API/worker/Cursor/OAuth process identities. The existing
-`release_llm_access_cloud_antigravity_only.sh` also publishes OAuth; use it only
-when OAuth is affected. Account rollups are written by the producer, while the
-usage worker owns analytics ingestion. Verify both account totals and Key
-deductions against raw events: correct Key usage alone does not prove that the
-account rollup was updated.

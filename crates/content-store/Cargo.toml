@@ -1,0 +1,23 @@
+[package]
+name = "static-flow-content-store"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Article and image queries, embeddings and vector maintenance"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { workspace = true }
+static-flow-embedding = { path = "../embedding" }
+static-flow-lance = { workspace = true }
+static-flow-shared = { path = "../shared" }
+static-flow-table-maintenance = { path = "../table-maintenance" }
+tokio = { workspace = true }
+tracing = "0.1"

@@ -1,0 +1,26 @@
+[package]
+name = "static-flow-table-admin"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "LanceDB row ingestion, snapshot migration and table maintenance for the CLI"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+rand = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+static-flow-embedding = { path = "../embedding" }
+static-flow-import = { path = "../import" }
+static-flow-lance = { workspace = true }
+static-flow-store = { path = "../store" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

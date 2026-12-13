@@ -1,0 +1,21 @@
+[package]
+name = "static-flow-gateway-client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "StaticFlow HTTP client for gateway APIs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+reqwest = { workspace = true, features = ["stream"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+futures = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+wiremock = "0.6"

@@ -101,7 +101,7 @@ pub mod home {
 
     pub const CMD_SHOW_LLM_ACCESS: &str = "cat ./llm-access.md";
     pub const LLM_ACCESS_HINT: &str =
-        "免费中转 API Key 按余量放出，接 Codex 写代码、养龙虾🦞 两不误 (๑•̀ㅂ•́)و✧ 复制配置直接开用~";
+        "申请 Kiro 密钥，配置客户端，或复制 Responses 和 Messages 请求示例。";
     pub const BTN_LLM_ACCESS: &str = "🦞 获取 Key";
 
     pub const CMD_SHOW_NAVIGATION: &str = "ls -l ./navigation/";

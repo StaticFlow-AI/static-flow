@@ -97,7 +97,7 @@ ackingliu.top, www.ackingliu.top, staticflow.cc, www.staticflow.cc {
         respond "forbidden" 403
     }
 
-    @llm_access path /v1/* /cc/v1/* /api/llm-gateway/* /api/kiro-gateway/* /api/codex-gateway/* /api/llm-access/*
+    @llm_access path /v1/* /cc/v1/* /api/llm-gateway/* /api/kiro-gateway/* /api/llm-access/*
     handle @llm_access {
         reverse_proxy 127.0.0.1:19080 {
             header_up X-Real-IP {remote_host}

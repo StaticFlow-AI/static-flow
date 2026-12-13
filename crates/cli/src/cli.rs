@@ -8,6 +8,15 @@ pub enum QueryOutputFormat {
     Vertical,
 }
 
+impl From<QueryOutputFormat> for static_flow_table_admin::QueryOutputFormat {
+    fn from(format: QueryOutputFormat) -> Self {
+        match format {
+            QueryOutputFormat::Table => Self::Table,
+            QueryOutputFormat::Vertical => Self::Vertical,
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "sf-cli", version, about = "StaticFlow LanceDB CLI")]
 pub struct Cli {
