@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_MOUNT="${DATA_MOUNT:-/mnt/wsl/data4tb}"
 DATA_ROOT="${DB_ROOT:-$DATA_MOUNT/static-flow-data}"
-READ_PROBE="${RECOVERY_READ_PROBE:-$DATA_ROOT/cargo-target/static_flow/release-backend/static-flow-backend}"
+READ_PROBE="${RECOVERY_READ_PROBE:-}"
 
 DRY_RUN=0
 STATUS_ONLY=0
@@ -71,7 +71,13 @@ esac
 [[ -d "$DATA_ROOT/lancedb" ]] || fail "missing content database: $DATA_ROOT/lancedb"
 [[ -d "$DATA_ROOT/lancedb-comments" ]] || fail "missing comments database: $DATA_ROOT/lancedb-comments"
 [[ -d "$DATA_ROOT/lancedb-music" ]] || fail "missing music database: $DATA_ROOT/lancedb-music"
-[[ -r "$READ_PROBE" ]] || fail "missing recovery read probe: $READ_PROBE"
+# Probe the mounted data itself even when the checkout lives on another disk.
+if [[ -z "$READ_PROBE" ]]; then
+  READ_PROBE="$(timeout --kill-after=2s 8s find "$DATA_ROOT/lancedb" -type f -size +0c -print -quit)" \
+    || fail "failed to locate a data disk read probe"
+  [[ -n "$READ_PROBE" ]] || fail "no nonempty file in $DATA_ROOT/lancedb; set RECOVERY_READ_PROBE to a file on the data disk"
+fi
+[[ -f "$READ_PROBE" && -r "$READ_PROBE" ]] || fail "missing recovery read probe: $READ_PROBE"
 
 log "probing the data disk before starting services"
 timeout --kill-after=2s 8s head -c 4096 "$READ_PROBE" >/dev/null \

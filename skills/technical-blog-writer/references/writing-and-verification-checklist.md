@@ -174,10 +174,8 @@ Follow the [host build checks](../../../docs/development.md#shared-host-builds).
 From the checkout root, run
 
 ```bash
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
 scripts/build_host.sh cli --release
-export SF_CLI="$CARGO_TARGET_DIR/release-backend/sf-cli"
+export SF_CLI="$PWD/target/release-backend/sf-cli"
 ```
 
 Never use legacy `./bin/sf-cli` snapshots.

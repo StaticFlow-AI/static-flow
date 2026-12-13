@@ -27,9 +27,8 @@ Use `DB_ROOT="$HOME/static-flow-data"` on macOS and `DB_ROOT=/mnt/wsl/data4tb/st
 | Music | `$DB_ROOT/lancedb-music` | `music_comments`, `music_plays`, `music_wish_ai_run_chunks`, `music_wish_ai_runs`, `music_wishes`, `songs` |
 
 ## Preconditions
-1. Use the current checkout and the OS-specific Cargo target from `AGENTS.md`.
-   On macOS use `$HOME/static-flow-data/cargo-target/static_flow`. Prefer the
-   freshly built `$CARGO_TARGET_DIR/release-backend/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
+1. Follow the [shared host build rules](../../docs/development.md#shared-host-builds)
+   in the current checkout. Prefer the freshly built `./target/release-backend/sf-cli` or `./target/debug/sf-cli`.
    For managed Blob v2, never use binaries built before the storage upgrade.
 2. Verify CLI works: `<cli> --help`
    - Build if needed: `scripts/build_host.sh cli --release`

@@ -69,15 +69,13 @@ Only run one Rust build/check at a time. When a live backend is running, cap
 Cargo parallelism:
 
 ```bash
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
 CARGO_BUILD_JOBS=1 scripts/build_host.sh backend --release
 ```
 
 Start the candidate from:
 
 ```text
-$CARGO_TARGET_DIR/release-backend/static-flow-backend
+./target/release-backend/static-flow-backend
 ```
 
 Do not overwrite `bin/static-flow-backend` before cutover.
@@ -97,14 +95,14 @@ Example for blue:
 
 ```bash
 tmux new-session -d -s sf-backend-blue \
-  'cd /home/ts_user/rust_pro/static_flow && BACKEND_BIN=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow/release-backend/static-flow-backend DB_ROOT=/mnt/wsl/data4tb/static-flow-data PORT=39080 STATICFLOW_LOG_SERVICE=backend-blue-39080 ./scripts/start_backend_selfhosted.sh --port 39080'
+  'cd /home/ts_user/rust_pro/static_flow && BACKEND_BIN="$PWD/target/release-backend/static-flow-backend" DB_ROOT=/mnt/wsl/data4tb/static-flow-data PORT=39080 STATICFLOW_LOG_SERVICE=backend-blue-39080 ./scripts/start_backend_selfhosted.sh --port 39080'
 ```
 
 Example for green:
 
 ```bash
 tmux new-session -d -s sf-backend-green \
-  'cd /home/ts_user/rust_pro/static_flow && BACKEND_BIN=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow/release-backend/static-flow-backend DB_ROOT=/mnt/wsl/data4tb/static-flow-data PORT=39081 STATICFLOW_LOG_SERVICE=backend-green-39081 ./scripts/start_backend_selfhosted.sh --port 39081'
+  'cd /home/ts_user/rust_pro/static_flow && BACKEND_BIN="$PWD/target/release-backend/static-flow-backend" DB_ROOT=/mnt/wsl/data4tb/static-flow-data PORT=39081 STATICFLOW_LOG_SERVICE=backend-green-39081 ./scripts/start_backend_selfhosted.sh --port 39081'
 ```
 
 Candidate checks before cutover:
@@ -206,7 +204,7 @@ Cleanup is optional and happens after cutover proof, not during cutover.
 - Then, if needed, sync the release artifact with a new inode:
 
   ```bash
-  install -m 755 "$CARGO_TARGET_DIR/release-backend/static-flow-backend" bin/static-flow-backend.new
+  install -m 755 "$PWD/target/release-backend/static-flow-backend" bin/static-flow-backend.new
   mv -f bin/static-flow-backend.new bin/static-flow-backend
   ```
 

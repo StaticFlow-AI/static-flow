@@ -107,7 +107,6 @@ fi
 if [[ "$PRESERVE_RUNTIME_ENV" == "1" && "$PREPARE_TARGET" != "api" && "$PREPARE_TARGET" != "worker" ]]; then
   fail "preserving the remote runtime env is supported for API-only or worker-only releases"
 fi
-require_var CARGO_TARGET_DIR
 require_var GCP_SSH_KEY
 require_var REMOTE_RELEASE_DIR
 
@@ -117,7 +116,6 @@ if [[ -z "${GCP_DEST:-}" ]]; then
   GCP_DEST="$GCP_USER@$GCP_HOST"
 fi
 
-CARGO_TARGET_DIR="$(expand_path "$CARGO_TARGET_DIR")"
 GCP_SSH_KEY="$(expand_path "$GCP_SSH_KEY")"
 LOCAL_NEON_ENV_FILE="$(expand_path "$LOCAL_NEON_ENV_FILE")"
 # Release config paths are relative to StaticFlow, even after the build enters
@@ -146,15 +144,10 @@ CHILD_REV="$(git -C "$LLM_ACCESS_DIR" rev-parse HEAD)"
 [[ "$(git -C "$ROOT_DIR" rev-parse HEAD:deps/llm-access)" == "$CHILD_REV" ]] || fail "parent gitlink does not match llm-access checkout"
 git -C "$LLM_ACCESS_DIR" merge-base --is-ancestor "$CHILD_REV" origin/main || fail "llm-access revision is not on fetched origin/main"
 
-mkdir -p "$CARGO_TARGET_DIR"
-df -h "$CARGO_TARGET_DIR" >/dev/null
-
-export CARGO_TARGET_DIR
-export LD_LIBRARY_PATH="$CARGO_TARGET_DIR/debug/deps${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LLM_ACCESS_BUILD_REVISION="$(git -C "$LLM_ACCESS_DIR" rev-parse HEAD)"
 
 check_build_budget() {
-  df -h /mnt/wsl/data4tb >/dev/null
+  df -h . >/dev/null
   if pgrep -af 'cargo|rustc|trunk|ld|lld|mold' | python3 -c 'import os,sys; rows=(line.strip().split(None,1) for line in sys.stdin); sys.exit(0 if any(len(row)>1 and os.path.basename(row[1].split()[0]) in ("cargo","rustc","trunk","ld","lld","mold") for row in rows) else 1)'; then
     fail 'another Rust build or linker is running'
   fi
@@ -165,17 +158,17 @@ cd "$LLM_ACCESS_DIR"
 if [[ "$PREPARE_TARGET" == "cursor" ]]; then
   log "running llm-access Cursor test suite"
   check_build_budget
-  cargo test -p llm-access-cursor-protocol -p llm-access-cursor --locked --jobs "$BUILD_JOBS"
+  "$ROOT_DIR/scripts/local_build.sh" cargo test -p llm-access-cursor-protocol -p llm-access-cursor --locked --jobs "$BUILD_JOBS"
 
   log "running llm-access Cursor clippy"
   check_build_budget
-  cargo clippy -p llm-access-cursor-protocol -p llm-access-cursor --all-targets --locked --no-deps --jobs "$BUILD_JOBS" -- -D warnings
+  "$ROOT_DIR/scripts/local_build.sh" cargo clippy -p llm-access-cursor-protocol -p llm-access-cursor --all-targets --locked --no-deps --jobs "$BUILD_JOBS" -- -D warnings
 
   log "building Cursor release binary"
   check_build_budget
-  cargo build -p llm-access-cursor --bin llm-access-cursor --release --locked --jobs "$BUILD_JOBS"
+  "$ROOT_DIR/scripts/local_build.sh" cargo build -p llm-access-cursor --bin llm-access-cursor --release --locked --jobs "$BUILD_JOBS"
 
-  CURSOR_BIN="$CARGO_TARGET_DIR/release/llm-access-cursor"
+  CURSOR_BIN="$PWD/target/release/llm-access-cursor"
   [[ -x "$CURSOR_BIN" ]] || fail "built Cursor binary not found or not executable: $CURSOR_BIN"
 
   GIT_COMMIT="$(git rev-parse HEAD)"
@@ -258,8 +251,8 @@ fi
 if [[ "$PREPARE_TARGET" == "worker" && "$PRESERVE_RUNTIME_ENV" == "1" ]]; then
   log "building usage worker while preserving the remote runtime env"
   check_build_budget
-  cargo build -p llm-access --bin llm-access-usage-worker --release --locked --jobs "$BUILD_JOBS"
-  WORKER_BIN="$CARGO_TARGET_DIR/release/llm-access-usage-worker"
+  "$ROOT_DIR/scripts/local_build.sh" cargo build -p llm-access --bin llm-access-usage-worker --release --locked --jobs "$BUILD_JOBS"
+  WORKER_BIN="$PWD/target/release/llm-access-usage-worker"
   [[ -x "$WORKER_BIN" ]] || fail 'built usage worker binary not found'
   GIT_COMMIT="$(git rev-parse HEAD)"
   GIT_SHORT="$(git rev-parse --short=12 HEAD)"
@@ -286,22 +279,22 @@ fi
 
 log "running llm-access test suite"
 check_build_budget
-cargo test -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access --jobs "$BUILD_JOBS"
+"$ROOT_DIR/scripts/local_build.sh" cargo test -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access --locked --jobs "$BUILD_JOBS"
 
 log "running llm-access clippy"
 check_build_budget
-cargo clippy -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access --no-deps --jobs "$BUILD_JOBS" -- -D warnings
+"$ROOT_DIR/scripts/local_build.sh" cargo clippy -p llm-usage-journal -p llm-access-core -p llm-access-store -p llm-access --no-deps --locked --jobs "$BUILD_JOBS" -- -D warnings
 
 log "building release binaries"
 check_build_budget
 if [[ "$PRESERVE_RUNTIME_ENV" == "1" ]]; then
-  cargo build -p llm-access --bin llm-access --release --jobs "$BUILD_JOBS"
+  "$ROOT_DIR/scripts/local_build.sh" cargo build -p llm-access --bin llm-access --release --locked --jobs "$BUILD_JOBS"
 else
-  cargo build -p llm-access --release --jobs "$BUILD_JOBS"
+  "$ROOT_DIR/scripts/local_build.sh" cargo build -p llm-access --release --locked --jobs "$BUILD_JOBS"
 fi
 
-API_BIN="$CARGO_TARGET_DIR/release/llm-access"
-WORKER_BIN="$CARGO_TARGET_DIR/release/llm-access-usage-worker"
+API_BIN="$PWD/target/release/llm-access"
+WORKER_BIN="$PWD/target/release/llm-access-usage-worker"
 [[ -x "$API_BIN" ]] || fail "built API binary not found or not executable: $API_BIN"
 if [[ "$PRESERVE_RUNTIME_ENV" != "1" ]]; then
   [[ -x "$WORKER_BIN" ]] || fail "built usage worker binary not found or not executable: $WORKER_BIN"

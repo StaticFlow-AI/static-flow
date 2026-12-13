@@ -127,14 +127,14 @@ resolve_backend_bin() {
   if [[ -x "$CANARY_BIN_PATH" ]]; then
     echo "$CANARY_BIN_PATH"; return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/release-backend/static-flow-backend"; return
+  if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/release-backend/static-flow-backend"; return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/release/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/release/static-flow-backend"; return
+  if [[ -x "$ROOT_DIR/target/release/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/release/static-flow-backend"; return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"; return
+  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/debug/static-flow-backend"; return
   fi
   fail "Backend binary not found. Run with --build or: scripts/build_host.sh backend --release"
 }

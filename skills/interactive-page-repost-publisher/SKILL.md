@@ -135,10 +135,8 @@ Use `sf-cli interactive ingest-page`.
 Canonical command:
 
 ```bash
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
 scripts/build_host.sh cli --release
-SF_CLI="$CARGO_TARGET_DIR/release-backend/sf-cli"
+SF_CLI="$PWD/target/release-backend/sf-cli"
 "$SF_CLI" interactive \
   --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   ingest-page \

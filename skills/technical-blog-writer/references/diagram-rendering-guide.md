@@ -135,7 +135,7 @@ Never trust code-only HTML/SVG coordinates blindly. Before running `sf-cli write
 Only after every PNG passes `read_file` inspection, ingest the directory:
 
 ```bash
-"$CARGO_TARGET_DIR/release-backend/sf-cli" write-images \
+"$PWD/target/release-backend/sf-cli" write-images \
   --db-path /mnt/wsl/data4tb/static-flow-data/lancedb \
   --dir /tmp/<work_dir>/img_upload \
   --generate-thumbnail \

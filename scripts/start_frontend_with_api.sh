@@ -2,7 +2,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 FRONTEND_DIR="$ROOT_DIR/crates/frontend"
 
 BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
@@ -152,7 +151,7 @@ ensure_frontend_deps() {
 
 ensure_frontend_deps
 
-TRUNK_CMD=(trunk serve --release --port "$FRONTEND_PORT" --dist dist-dev)
+TRUNK_CMD=("$ROOT_DIR/scripts/local_build.sh" trunk serve --release --port "$FRONTEND_PORT" --dist dist-dev)
 if [[ "$OPEN_BROWSER" == "true" ]]; then
   TRUNK_CMD+=(--open)
 fi

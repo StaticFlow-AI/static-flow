@@ -103,17 +103,17 @@ resolve_backend_bin() {
     echo "$BACKEND_BIN"
     return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"
+  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/debug/static-flow-backend"
     return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/release-backend/static-flow-backend"
+  if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/release-backend/static-flow-backend"
     return
   fi
   scripts/build_host.sh backend >/dev/null
-  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"
+  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/debug/static-flow-backend"
     return
   fi
   fail "Failed to build/find static-flow-backend binary."

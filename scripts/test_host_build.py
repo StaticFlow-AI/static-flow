@@ -6,21 +6,26 @@ from pathlib import Path
 import signal
 import subprocess
 import tempfile
-import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from check_host_reuse import BUILD, REQUIRED, artifacts, verify_switch
-from guard_macos_build import RESERVE, main as guarded_build
+from ci_affected import STORAGE, dependents_closure, workspace_graph
+from guard_macos_build import RESERVE, build_volumes, main as guarded_build
 
 
 class HostBuildTests(unittest.TestCase):
     def test_shared_package_selection_and_profiles(self):
         with tempfile.TemporaryDirectory() as tmp:
-            # No Cargo invocation here. The fake records the exact argv seen by rustup.
-            mock = Path(tmp) / "rustup"
-            mock.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            # Record the PATH Cargo invocation without building any code.
+            mock = Path(tmp) / "cargo"
+            mock.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = -V ]; then echo "cargo 1.100.1"; exit 0; fi\n'
+                'test -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR$CARGO_BUILD_BUILD_DIR" || exit 1\n'
+                'printf "%s\\n" "$@"\n'
+            )
             mock.chmod(0o755)
             # Argument selection should be independent of the host volume.
             # The separate guard test covers the Mac stop and refusal paths.
@@ -28,14 +33,14 @@ class HostBuildTests(unittest.TestCase):
             platform.write_text("#!/bin/sh\nprintf 'Linux\\n'\n")
             platform.chmod(0o755)
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
-                       CARGO_TARGET_DIR=str(Path(tmp) / "test cache"), CARGO_BUILD_JOBS="2",
+                       CARGO_TARGET_DIR="old", CARGO_BUILD_TARGET_DIR="old", CARGO_BUILD_BUILD_DIR="old",
+                       CARGO_BUILD_JOBS="2",
                        BACKEND_DEFAULT_FEATURES="1", BACKEND_FEATURES="")
-            channel = tomllib.loads((BUILD.parents[1] / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
 
             def arguments(*args):
                 return subprocess.check_output([BUILD, *args], env=env, cwd=tmp, text=True).splitlines()
 
-            common = ["run", channel, "cargo", "build", "--locked", "--jobs", "2",
+            common = ["build", "--locked", "--jobs", "2",
                       "-p", "static-flow-lance", "-p", "sf-cli", "-p", "static-flow-backend"]
             cli = ["--bin", "sf-cli"]
             backend = ["--bin", "static-flow-backend"]
@@ -48,6 +53,21 @@ class HostBuildTests(unittest.TestCase):
             env.update(BACKEND_DEFAULT_FEATURES="0", BACKEND_FEATURES="local-media")
             self.assertEqual(arguments("backend"), common + ["--no-default-features", "--features",
                                                                "local-media"] + backend)
+            platform.write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
+            rejected = subprocess.run([BUILD, "cli"], env=env, cwd=tmp, text=True, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("huacnlee/cargo", rejected.stderr)
+
+    def test_release_build_selects_storage_in_only_one_profile(self):
+        plan = subprocess.check_output(["make", "-n", "build"], cwd=BUILD.parent.parent, text=True)
+        self.assertIn("scripts/build_host.sh both --release", plan)
+        self.assertIn("scripts/build_frontend_selfhosted.sh", plan)
+        [args] = [line.split() for line in plan.splitlines() if "local_build.sh cargo build" in line]
+        self.assertNotIn("--workspace", args)
+        services = {args[i + 1] for i, arg in enumerate(args) if arg == "-p"}
+        self.assertEqual(services, {"staticflow-pingora-gateway", "static-flow-media"})
+        _, deps = workspace_graph()
+        self.assertTrue(services.isdisjoint(dependents_closure({STORAGE}, deps)))
 
     def test_ci_wrapper_only_caches_engine_packages(self):
         wrapper = BUILD.with_name("ci_lance_cache.sh")
@@ -90,22 +110,30 @@ class HostBuildTests(unittest.TestCase):
                 artifacts(incomplete, "sf-cli")
 
     def test_disk_guard_stops_before_the_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with patch.dict(os.environ, CARGO_HOME=str(root / ".cargo")), patch.object(Path, "cwd", return_value=root):
+                self.assertEqual(list(build_volumes()), [root])
+                self.assertFalse(list(root.iterdir()))
+
         with (
-            tempfile.TemporaryDirectory() as target,
-            patch.dict(os.environ, CARGO_TARGET_DIR=target),
+            patch("guard_macos_build.build_volumes", return_value=[Path("/checkout"), Path("/cache")]),
             patch("guard_macos_build.shutil.disk_usage") as usage,
             patch("guard_macos_build.subprocess.Popen") as spawn,
             patch("guard_macos_build.os.killpg") as stop,
         ):
-            usage.return_value.free = RESERVE - 1
+            enough = SimpleNamespace(free=RESERVE + 1)
+            low = SimpleNamespace(free=RESERVE - 1)
+            usage.side_effect = [enough, low]
             with self.assertRaises(SystemExit):
                 guarded_build()
             spawn.assert_not_called()
+            usage.assert_called_with(Path("/cache"))
 
             child = spawn.return_value
             child.poll.return_value = None
             child.wait.side_effect = [subprocess.TimeoutExpired("cargo", 0.5), 0]
-            usage.side_effect = [SimpleNamespace(free=RESERVE + 1), usage.return_value]
+            usage.side_effect = [enough, enough, low]
             with self.assertRaises(SystemExit):
                 guarded_build()
             self.assertTrue(spawn.call_args.kwargs["start_new_session"])

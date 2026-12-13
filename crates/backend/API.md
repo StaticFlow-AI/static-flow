@@ -837,10 +837,8 @@ ALLOWED_ORIGINS=https://acking-you.github.io \
 在仓库根目录构建 CLI，后续示例使用同一个终端环境。
 
 ```bash
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
 scripts/build_host.sh cli --release
-export PATH="$CARGO_TARGET_DIR/release-backend:$PATH"
+export PATH="$PWD/target/release-backend:$PATH"
 sf-cli sync-notes --db-path ./data/lancedb --dir ./content --recursive --generate-thumbnail
 ```
 

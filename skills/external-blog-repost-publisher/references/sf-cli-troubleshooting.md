@@ -9,7 +9,7 @@ Symptom:
 
 Recovery:
 1. Follow [shared host builds](../../../docs/development.md#shared-host-builds).
-   Use `$CARGO_TARGET_DIR/release-backend/sf-cli` or `$CARGO_TARGET_DIR/debug/sf-cli`.
+   Use `./target/release-backend/sf-cli` or `./target/debug/sf-cli`.
 2. If missing, run `scripts/build_host.sh cli --release` from the repository root.
 3. If the checkout is newer than the chosen binary, rebuild before use.
 4. Do not prefer legacy `./bin/sf-cli` snapshots for storage-format-sensitive writes.

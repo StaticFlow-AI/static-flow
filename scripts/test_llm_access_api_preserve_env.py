@@ -17,11 +17,11 @@ with tempfile.TemporaryDirectory(prefix='kiro-review-release-mock-') as tmp:
     for name in ('0099_cursor_key_cache_rate.sql', '0100_key_reasoning_effort.sql',
                  '0102_managed_cache_default.sql'):
         (migrations / name).touch()
-    # The build and transfers are mocked. Keep the WSL mount and process
+    # The build and transfers are mocked. Keep the disk and process
     # preflight inside the fixture as well, including on macOS and hosted CI.
     (bin_dir / 'df').write_text("""#!/usr/bin/env bash
 set -eu
-[[ "$1" == -h && ( "$2" == /mnt/wsl/data4tb || "$2" == "$MOCK_TARGET" ) ]]
+[[ "$1" == -h && "$2" == . && "$PWD" -ef "$LLM_ACCESS_DIR" ]]
 printf 'disk check\\n' >> "$MOCK_LOG"
 """)
     (bin_dir / 'pgrep').write_text("""#!/usr/bin/env bash
@@ -30,12 +30,14 @@ exit 1
 """)
     (bin_dir / 'cargo').write_text('''#!/usr/bin/env bash
 set -eu
+if [[ "$1" == -V ]]; then echo "cargo (huacnlee/cargo fixture)"; exit 0; fi
+[[ -z "${CARGO_TARGET_DIR:-}" && "$PWD" -ef "$LLM_ACCESS_DIR" ]] || exit 1
 printf 'cargo %s\\n' "$*" >> "$MOCK_LOG"
 if [[ "$1" == build ]]; then
-  mkdir -p "$CARGO_TARGET_DIR/release"
+  mkdir -p "$PWD/target/release"
   for bin in llm-access llm-access-usage-worker; do
-    printf '#!/bin/sh\\nexit 0\\n' > "$CARGO_TARGET_DIR/release/$bin"
-    chmod 755 "$CARGO_TARGET_DIR/release/$bin"
+    printf '#!/bin/sh\\nexit 0\\n' > "$PWD/target/release/$bin"
+    chmod 755 "$PWD/target/release/$bin"
   done
 fi
 ''')
@@ -72,7 +74,6 @@ fi
     neon.write_text('LLM_ACCESS_CONTROL_DATABASE_URL=placeholder\n')
     config = tmp / 'release.env'
     config.write_text(
-        f'CARGO_TARGET_DIR={tmp}/target\n'
         f'GCP_SSH_KEY={key}\n'
         'GCP_DEST=mock@host\n'
         f'REMOTE_RELEASE_DIR={tmp}/remote\n'
@@ -85,7 +86,7 @@ fi
         env = os.environ.copy()
         env.update({
             'PATH': str(bin_dir) + os.pathsep + env['PATH'],
-            'MOCK_LOG': str(log), 'MOCK_KEY': str(key), 'MOCK_TARGET': str(tmp / 'target'),
+            'MOCK_LOG': str(log), 'MOCK_KEY': str(key), 'CARGO_TARGET_DIR': str(tmp / 'obsolete'),
             'LLM_ACCESS_CLOUD_RELEASE_CONFIG': str(config),
             'LLM_ACCESS_LOCAL_NEON_ENV_FILE': str(neon),
             'LLM_ACCESS_DIR': str(child),

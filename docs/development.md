@@ -3,7 +3,7 @@
 Start at the repository root. Install Git, Rustup, Python 3.11+, protoc and
 the native build tools. Initialize only the public build dependencies with
 `scripts/init_public_build_submodules.sh`. [rust-toolchain.toml](../rust-toolchain.toml)
-pins the stable compiler, Cargo, Clippy and the WASM target.
+pins the stable compiler, Clippy and the WASM target.
 
 ## Local builds
 
@@ -13,35 +13,48 @@ Before each build, run `pgrep -af 'cargo|rustc|trunk|ld|lld|mold'`. On macOS
 also inspect `ps -axo pid,comm` to distinguish compilers from unrelated
 processes. Wait for active builds. Use 4–8 jobs, fewer only under memory pressure.
 
-| Host | Required disk check | StaticFlow `CARGO_TARGET_DIR` |
-| --- | --- | --- |
-| macOS | `df -h "$HOME/static-flow-data"` | `$HOME/static-flow-data/cargo-target/static_flow` |
-| WSL | `df -h /mnt/wsl/data4tb` | `/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow` |
+Check free space on both the checkout and Cargo home with
+`df -h . "${CARGO_HOME:-$HOME/.cargo}"`. Keep at least **30 GB free** on
+the shared Mac throughout. Budget for peak usage and use hosted CI if a cold
+build cannot fit. Preserve live binaries and caches.
 
-Keep at least **30 GB free** on the shared Mac, including during each build.
-Budget for the expected peak, monitor long jobs and pause growing workloads
-with headroom. Preserve shared dependency caches and live binaries. Use a
-hosted CI runner for a cold build that cannot fit the local budget.
+On macOS put [huacnlee/cargo](https://github.com/huacnlee/cargo) first on PATH.
+Verify its name in `cargo -V` and the pinned compiler in `rustc -V` from each
+workspace. Calling Cargo through Rustup directly bypasses the fork. Leave
+`CARGO_TARGET_DIR`, `--target-dir` and Cargo configuration for target and build
+directories unset on every host. Linux CI uses the pinned stock toolchain.
 
-Verify the WSL mount or Mac directory before use. Keep artifacts outside the
-checkout on those hosts. Clear inherited project overrides before switching
-workspaces. Each child uses its own sibling directory, including `llm-access`
-and `ncmdump-rs`. To select StaticFlow's defaults in a fresh shell, run
+[The local launcher](../scripts/local_build.sh) runs in the caller's directory,
+clears inherited path overrides and checks the Mac fork and disk budget. Run
+one command at a time from the StaticFlow root, for example
 
 ```bash
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
-printf '%s\n' "$CARGO_TARGET_DIR"
+scripts/local_build.sh cargo check --locked -p static-flow-workers
+(cd deps/llm-access && ../../scripts/local_build.sh cargo check --locked -p llm-access)
+(cd tools/ncmdump-rs && ../../scripts/local_build.sh cargo build --locked -p ncmdump-cli --release)
 ```
+
+For `deps/llm-access` the Mac launcher also prepares the versioned native
+DuckDB library. See [the child build guide](https://github.com/acking-you/llm-access/blob/main/docs/development.md#duckdb-on-macos)
+for offline installation or a standalone checkout.
+
+The fork manages worktree caches and shares compatible registry and Git
+dependencies. Inspect `target_directory` and `build_directory` with
+`cargo metadata --locked --no-deps --format-version 1` from the workspace.
+Read final executables from that workspace's `target/`. Keep intermediate
+paths out of scripts. `scripts/lib_staticflow_paths.sh` selects data paths only.
+For a persistent command such as `ncmdump-cli`, install a copy in your bin
+directory. A symlink into `target/` can break when the fork
+[reclaims old builds](https://github.com/huacnlee/cargo#what-changes).
 
 ## Shared host builds
 
 After the resource checks above, use the [host builder](../scripts/build_host.sh).
-It runs the pinned Cargo with `--locked` and four jobs by default. Set
+It runs Cargo from PATH with `--locked` and four jobs by default. Set
 `CARGO_BUILD_JOBS` to change the job count. The Mac guard stops its own build
 below 34 GiB of free space to leave room for linking and other writers.
 
-| Command | Output under `$CARGO_TARGET_DIR` |
+| Command | Output under `./target` |
 | --- | --- |
 | `scripts/build_host.sh libs` | Prebuild the storage and CLI libraries without linking a binary |
 | `scripts/build_host.sh cli` | `debug/sf-cli` |
@@ -53,12 +66,16 @@ host profile. The Makefile export targets use it too. Rebuild a current CLI
 before storage writes. Avoid stale `bin/sf-cli` snapshots. Follow the
 [storage invariants](operations.md) and verify records after publishing.
 
+`make build` builds the CLI and backend together, then selects only the
+gateway and media service for the regular release profile. Building the
+entire workspace in that second step pulls LanceDB back in through the
+storage crates. The frontend is built for WASM by the self-hosted script.
+
 Cargo [unifies features](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
 across the selected packages. Each command selects `static-flow-lance`,
 `sf-cli` and `static-flow-backend`, then limits the output with `--lib` or
 `--bin`. Separate `cargo build -p` calls can resolve different dependency
-features. Keep the same target directory, toolchain, target, profile and
-flags. Tests, Clippy and release builds can need their own artifacts.
+features. Keep the same compiler, target triple, profile and flags. Tests, Clippy and release builds can need their own artifacts.
 Changing engine source or enabled features also requires recompilation.
 The storage crate requests the same Zstd defaults as Pingora. This keeps
 Arrow IPC compression features stable when moving between a host build
@@ -109,7 +126,7 @@ CI applies the same selection using `scripts/ci_changes.py`.
 
 Use `-p <package>` for affected packages and include callers in tests. For
 shared changes run the full plan, one command at a time. The Makefile uses
-the pinned Cargo, four jobs by default and the Mac free-space guard.
+the local launcher, four jobs by default and the Mac free-space guard.
 
 ```bash
 python3 -B scripts/ci_affected.py self-test

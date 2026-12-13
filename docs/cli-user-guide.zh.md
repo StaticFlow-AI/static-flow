@@ -18,17 +18,15 @@
 ### 1.1 编译二进制
 
 ```bash
-# 从仓库根目录执行。macOS 与 WSL 分别使用各自的独立构建目录。
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
-mkdir -p "$CARGO_TARGET_DIR"
-df -h "$CARGO_TARGET_DIR"
+# 从仓库根目录执行。macOS 上确认版本含 huacnlee/cargo。
+cargo -V
+df -h . "${CARGO_HOME:-$HOME/.cargo}"
 scripts/build_host.sh cli --release
-export PATH="$CARGO_TARGET_DIR/release-backend:$PATH"
+export PATH="$PWD/target/release-backend:$PATH"
 sf-cli --help
 ```
 
-开发时去掉 `--release`，运行 `"$CARGO_TARGET_DIR/debug/sf-cli"`。切换到后端时使用
+开发时去掉 `--release`，运行 `./target/debug/sf-cli`。切换到后端时使用
 `scripts/build_host.sh backend`，保持相同的编译模式，或用 `both` 一次构建两者。
 详见[共享编译产物](development.md#shared-host-builds)。
 
@@ -762,10 +760,9 @@ if [ "$(uname -s)" = Darwin ]; then
 else
   root=/mnt/wsl/data4tb/static-flow-data
 fi
-export CARGO_TARGET_DIR="$root/cargo-target/static_flow"
-df -h "$root"
+df -h "$root" . "${CARGO_HOME:-$HOME/.cargo}"
 scripts/build_host.sh cli --release
-cli="$CARGO_TARGET_DIR/release-backend/sf-cli"
+cli="$PWD/target/release-backend/sf-cli"
 mkdir -p "$root/generations"
 next=$(mktemp -d "$root/generations/lance.XXXXXX")
 for db in lancedb lancedb-comments lancedb-music; do

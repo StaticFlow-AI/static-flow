@@ -618,7 +618,6 @@ deployment when the account still has quota above the configured threshold.
   path `/mnt/llm-access/config/neon.env` before restarting API/worker.
 - Local release preparation from this checkout:
   ```bash
-  export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow
   ./scripts/prepare_llm_access_cloud_release.sh
   ```
 - Remote activation:

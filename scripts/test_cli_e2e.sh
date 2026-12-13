@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
-source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 
 step() {
     echo
@@ -29,11 +28,11 @@ if [[ -z "${CLI_BIN:-}" ]]; then
     if [[ "$PROFILE" == "release" ]]; then
         step "Building sf-cli (release)"
         scripts/build_host.sh cli --release
-        CLI_BIN="$CARGO_TARGET_DIR/release-backend/sf-cli"
+        CLI_BIN="$ROOT_DIR/target/release-backend/sf-cli"
     else
         step "Building sf-cli (debug)"
         scripts/build_host.sh cli
-        CLI_BIN="$CARGO_TARGET_DIR/debug/sf-cli"
+        CLI_BIN="$ROOT_DIR/target/debug/sf-cli"
     fi
 fi
 

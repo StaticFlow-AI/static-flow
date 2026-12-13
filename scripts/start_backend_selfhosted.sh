@@ -102,14 +102,14 @@ resolve_backend_bin() {
   if [[ -x "$ROOT_DIR/bin/static-flow-backend" ]]; then
     echo "$ROOT_DIR/bin/static-flow-backend"; return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/release-backend/static-flow-backend"; return
+  if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/release-backend/static-flow-backend"; return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/release/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/release/static-flow-backend"; return
+  if [[ -x "$ROOT_DIR/target/release/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/release/static-flow-backend"; return
   fi
-  if [[ -x "$CARGO_TARGET_DIR/debug/static-flow-backend" ]]; then
-    echo "$CARGO_TARGET_DIR/debug/static-flow-backend"; return
+  if [[ -x "$ROOT_DIR/target/debug/static-flow-backend" ]]; then
+    echo "$ROOT_DIR/target/debug/static-flow-backend"; return
   fi
   fail "Backend binary not found. Run with --build or: scripts/build_host.sh backend --release"
 }
@@ -127,7 +127,7 @@ if [[ "$BUILD_BACKEND" == "true" ]]; then
   CARGO_BUILD_JOBS=1 scripts/build_host.sh backend --release
   # Copy to bin/ for consistency
   mkdir -p "$ROOT_DIR/bin"
-  install -m 755 "$CARGO_TARGET_DIR/release-backend/static-flow-backend" "$ROOT_DIR/bin/static-flow-backend.new"
+  install -m 755 "$ROOT_DIR/target/release-backend/static-flow-backend" "$ROOT_DIR/bin/static-flow-backend.new"
   mv -f "$ROOT_DIR/bin/static-flow-backend.new" "$ROOT_DIR/bin/static-flow-backend"
   log "Binary copied to bin/static-flow-backend"
 fi

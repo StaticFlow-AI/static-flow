@@ -6,9 +6,9 @@ test_dir="$(mktemp -d /tmp/llm-access-opencode-release-test.XXXXXX)"
 release_id="opencode-test-$$"
 stage="$ROOT_DIR/tmp/llm-access-cloud-release/$release_id-opencode"
 trap 'rm -rf "$test_dir" "$stage"' EXIT
-mkdir -p "$test_dir/bin" "$test_dir/child" "$test_dir/target/release"
-printf 'CARGO_TARGET_DIR=%q\nGCP_SSH_KEY=%q\nGCP_DEST=fixture-host\nREMOTE_RELEASE_DIR=/tmp/fixture-release\n' \
-  "$test_dir/target" "$test_dir/fixture-key" > "$test_dir/config.env"
+mkdir -p "$test_dir/bin" "$test_dir/child/target/release"
+printf 'GCP_SSH_KEY=%q\nGCP_DEST=fixture-host\nREMOTE_RELEASE_DIR=/tmp/fixture-release\n' \
+  "$test_dir/fixture-key" > "$test_dir/config.env"
 touch "$test_dir/fixture-key"
 cat > "$test_dir/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -22,9 +22,11 @@ esac
 SH
 cat > "$test_dir/bin/cargo" <<'SH'
 #!/usr/bin/env bash
+if [[ "$1" == -V ]]; then echo "cargo (huacnlee/cargo fixture)"; exit 0; fi
+[[ -z "${CARGO_TARGET_DIR:-}" && "$PWD" -ef "$LLM_ACCESS_DIR" ]] || exit 1
 if [[ "$1" == build ]]; then
-  printf '#!/bin/sh\nexit 0\n' > "$CARGO_TARGET_DIR/release/llm-access-opencode-gateway"
-  chmod +x "$CARGO_TARGET_DIR/release/llm-access-opencode-gateway"
+  printf '#!/bin/sh\nexit 0\n' > "$PWD/target/release/llm-access-opencode-gateway"
+  chmod +x "$PWD/target/release/llm-access-opencode-gateway"
 fi
 SH
 cat > "$test_dir/bin/scp" <<'SH'

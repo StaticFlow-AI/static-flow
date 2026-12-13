@@ -39,34 +39,26 @@ still use `ncmdump-cli lyric <netease_track_id> -o <dir> --json` for lyrics.
    The examples below use Bash and `jq`. For a worker running without the
    interactive shell's PATH, resolve the executable at the repository root.
    ```bash
-   if [[ "$(uname -s)" == Darwin ]]; then
-     ncm_target="$HOME/static-flow-data/cargo-target/ncmdump-rs"
-   else
-     ncm_target="/mnt/wsl/data4tb/static-flow-data/cargo-target/ncmdump-rs"
-   fi
-   if [[ -x "$ncm_target/release/ncmdump-cli" ]]; then
-     export PATH="$ncm_target/release:$PATH"
-   elif [[ -x "$PWD/tools/ncmdump-rs/target/release/ncmdump-cli" ]]; then
+   if [[ -x "$PWD/tools/ncmdump-rs/target/release/ncmdump-cli" ]]; then
      export PATH="$PWD/tools/ncmdump-rs/target/release:$PATH"
    fi
    command -v ncmdump-cli
    ncmdump-cli fetch --help
    ```
-   If the command is missing or stale, rebuild the submodule in a separate
-   target directory after the disk and process checks in `AGENTS.md`.
+   If the command is missing or stale, rebuild from the submodule
+   after the disk and process checks in `AGENTS.md`.
    Run the following from the repository root, then repeat the CLI checks.
    ```bash
-   (cd tools/ncmdump-rs && CARGO_TARGET_DIR="$ncm_target" cargo build --locked -p ncmdump-cli --release --jobs 4)
+   (cd tools/ncmdump-rs && ../../scripts/local_build.sh cargo build --locked -p ncmdump-cli --release --jobs 4)
    ```
 2. **sf-cli**. Workers must set `SF_CLI_PATH` and `MUSIC_DB_PATH` from the
    exact `sf_cli_path` and `music_db_path` in their payload. Manual runs use
    the current checkout and the build and disk checks in `AGENTS.md`. Run
    these commands at the repository root before the flow examples.
    ```bash
-   ROOT_DIR="$PWD"
    source scripts/lib_staticflow_paths.sh
    scripts/build_host.sh cli --release
-   export SF_CLI_PATH="$CARGO_TARGET_DIR/release-backend/sf-cli"
+   export SF_CLI_PATH="$PWD/target/release-backend/sf-cli"
    export MUSIC_DB_PATH="${MUSIC_DB_PATH:-$DB_ROOT/lancedb-music}"
    ```
 3. **Music DB**. Verify the selected path before writing. The Mac uses

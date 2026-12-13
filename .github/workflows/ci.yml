@@ -54,12 +54,16 @@ jobs:
       - name: Check integration scripts with local fakes
         run: |
           for file in scripts/ci_rust_toolchain_channel.sh scripts/init_public_build_submodules.sh \
-            scripts/prepare_llm_access_cloud_release.sh scripts/release_llm_access_cloud_opencode_only.sh
+            scripts/local_build.sh scripts/build_host.sh scripts/build_frontend_selfhosted.sh \
+            scripts/prepare_llm_access_cloud_release.sh scripts/release_llm_access_cloud_opencode_only.sh \
+            scripts/release_llm_access_cloud_managed_accounts.sh
           do
             bash -n "$file"
           done
           python3 -B scripts/test_host_build.py
           python3 -B scripts/test_llm_access_api_preserve_env.py
+          bash scripts/test_llm_access_worker_preserve_release.sh
+          bash scripts/test_llm_access_opencode_release.sh
       - name: Detect affected crates
         id: detect
         run: python3 -B scripts/ci_affected.py detect

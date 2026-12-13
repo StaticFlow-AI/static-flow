@@ -14,7 +14,6 @@ set -euo pipefail
 #   ./scripts/build_frontend_selfhosted.sh --skip-npm  # skip npm install
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 FRONTEND_DIR="$ROOT_DIR/crates/frontend"
 STANDALONE_SRC_DIR="$FRONTEND_DIR/standalone"
 STANDALONE_DIST_DIR="$FRONTEND_DIR/dist/standalone"
@@ -79,7 +78,7 @@ if [[ -n "$EFFECTIVE_FEATURES" ]]; then
 fi
 NPM_CONFIG_CACHE="$NPM_CACHE_DIR" \
 STATICFLOW_API_BASE="$EFFECTIVE_API_BASE" \
-trunk "${TRUNK_ARGS[@]}"
+"$ROOT_DIR/scripts/local_build.sh" trunk "${TRUNK_ARGS[@]}"
 
 # Optimize WASM binary size via wasm-opt (-Oz --strip-debug --strip-dwarf --strip-producers).
 # Do NOT pass --all-features: modern Binaryen enables unshipped proposals such as

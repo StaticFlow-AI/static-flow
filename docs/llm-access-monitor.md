@@ -11,11 +11,10 @@
 ## 构建与运行
 
 ```bash
-export CARGO_TARGET_DIR=/mnt/wsl/data4tb/static-flow-data/cargo-target/llm-access
-cargo build -p llm-access-monitor --release
-sudo install -Dm755 "$CARGO_TARGET_DIR/release/llm-access-monitor" /usr/local/bin/llm-access-monitor
+(cd deps/llm-access && ../../scripts/local_build.sh cargo build --locked -p llm-access-monitor --release)
+sudo install -Dm755 deps/llm-access/target/release/llm-access-monitor /usr/local/bin/llm-access-monitor
 sudo install -Dm644 deployment-examples/systemd/llm-access-monitor.service.template /etc/systemd/system/llm-access-monitor.service
 sudo systemctl daemon-reload && sudo systemctl enable --now llm-access-monitor
 ```
 
-开发时可用 `cargo run -p llm-access-monitor -- --once` 输出单个 JSON 快照。前端在 `apps/llm-access-frontend` 运行 `pnpm typecheck && pnpm build` 后，打开 `/console/system/resources`。
+开发时可用 `(cd deps/llm-access && ../../scripts/local_build.sh cargo run --locked -p llm-access-monitor -- --once)` 输出单个 JSON 快照。前端在 `apps/llm-access-frontend` 运行 `pnpm typecheck && pnpm build` 后，打开 `/console/system/resources`。

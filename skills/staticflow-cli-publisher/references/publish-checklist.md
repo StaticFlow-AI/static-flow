@@ -1,18 +1,17 @@
 # StaticFlow Publish Checklist
 
 ## 1. CLI and DB Preflight
-Use the target directory defined in AGENTS.md. On macOS this is
-`$HOME/static-flow-data/cargo-target/static_flow`. On WSL use the data4tb mount.
-Run only a current build of `$CARGO_TARGET_DIR/release-backend/sf-cli` or
-`$CARGO_TARGET_DIR/debug/sf-cli`. Rebuild after changes to the checkout or
+Follow the [local build rules](../../../docs/development.md#local-builds)
+from the repository root. Let Cargo manage its own cache.
+Run only a current build of `./target/release-backend/sf-cli` or
+`./target/debug/sf-cli`. Rebuild after changes to the checkout or
 storage submodules. Verify the database path and storage layout before writing.
 
 ```bash
-ROOT_DIR="$PWD"
 source scripts/lib_staticflow_paths.sh
 scripts/build_host.sh cli --release
-"$CARGO_TARGET_DIR/release-backend/sf-cli" --help
-"$CARGO_TARGET_DIR/release-backend/sf-cli" db --db-path "$DB_ROOT/lancedb" audit-storage
+"$PWD/target/release-backend/sf-cli" --help
+"$PWD/target/release-backend/sf-cli" db --db-path "$DB_ROOT/lancedb" audit-storage
 ```
 
 All production tables use stable row IDs. The managed payload columns are

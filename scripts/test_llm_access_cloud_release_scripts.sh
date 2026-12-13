@@ -20,7 +20,14 @@ if command -v shellcheck >/dev/null 2>&1; then
   shellcheck "$LOCAL_SCRIPT" "$REMOTE_SCRIPT" "$API_ONLY_SCRIPT" "$WORKER_ONLY_SCRIPT" "$MANAGED_SCRIPT"
 fi
 
-grep -F 'CARGO_TARGET_DIR' "$LOCAL_SCRIPT" >/dev/null
+for script in "$LOCAL_SCRIPT" "$MANAGED_SCRIPT" "$ROOT_DIR/scripts/release_llm_access_cloud_opencode_only.sh"; do
+  grep -F 'scripts/local_build.sh" cargo build' "$script" >/dev/null
+  grep -F "\$PWD/target/release" "$script" >/dev/null
+  if grep -F 'CARGO_TARGET_DIR' "$script" "$CONFIG_EXAMPLE" >/dev/null; then
+    echo "Stale Cargo target override" >&2
+    exit 1
+  fi
+done
 grep -F 'LLM_ACCESS_DIR="${LLM_ACCESS_DIR:-$ROOT_DIR/deps/llm-access}"' "$LOCAL_SCRIPT" >/dev/null
 grep -F 'cd "$LLM_ACCESS_DIR"' "$LOCAL_SCRIPT" >/dev/null
 grep -F 'git -C "$LLM_ACCESS_DIR" status --porcelain' "$LOCAL_SCRIPT" >/dev/null

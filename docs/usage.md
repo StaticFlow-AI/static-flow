@@ -13,7 +13,7 @@ before each build. Check that no DB path overrides point to an existing installa
 
 ```bash
 scripts/build_host.sh both --release
-export PATH="$CARGO_TARGET_DIR/release-backend:$PATH"
+export PATH="$PWD/target/release-backend:$PATH"
 bash scripts/build_frontend_selfhosted.sh
 DB_ROOT="$PWD/data" bash scripts/start_backend_selfhosted.sh
 ```
@@ -21,7 +21,7 @@ DB_ROOT="$PWD/data" bash scripts/start_backend_selfhosted.sh
 Open [the local site](http://127.0.0.1:39080) or check
 [backend health](http://127.0.0.1:39080/api/healthz). For hot reload, keep
 the backend running and launch `bash scripts/start_frontend_with_api.sh --open`
-in a second terminal with the same target directory. The development server
+in a second terminal at the repository root. The development server
 proxies `/api` to the backend. Stop Trunk before another Rust build.
 
 ## CLI

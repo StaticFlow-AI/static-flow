@@ -8,7 +8,7 @@ Yew directs `/admin/llm-gateway*` and `/admin/kiro-gateway*` to the [React conso
 
 - **Rust** toolchain pinned by the repository `rust-toolchain.toml`
 - **wasm32-unknown-unknown** target: `rustup target add wasm32-unknown-unknown`
-- **Trunk** CLI for bundling and serving (`cargo install trunk`)
+- **Trunk** CLI for bundling and serving (`scripts/local_build.sh cargo install trunk --locked` from the repository root)
 - **Node.js 24**, npm, curl and tar for the driving world build
 - Optional: a local backend on `http://127.0.0.1:39080` for API proxy during development
 
@@ -18,7 +18,7 @@ From the repository root, follow the [build and formatting rules](../../docs/dev
 and run one command at a time.
 
 ```bash
-cargo clippy --locked --no-deps -p static-flow-frontend --target wasm32-unknown-unknown -- -D warnings
+scripts/local_build.sh cargo clippy --locked --no-deps -p static-flow-frontend --target wasm32-unknown-unknown -- -D warnings
 bash scripts/start_frontend_with_api.sh --open
 ```
 
@@ -87,7 +87,7 @@ frontend/
 
 ## Workflow & Notes
 
-1. Run `trunk serve` in watch mode for local development. The proxy defined in `Trunk.toml` forwards API calls to the backend at `127.0.0.1:39080`.
+1. Run `make dev-frontend` from the repository root for watch mode. It writes to `dist-dev/` and uses the proxy in `Trunk.toml` for API calls to `127.0.0.1:39080`.
 2. Format only files you changed with `rustfmt`. Do not run `cargo fmt --all` at the workspace root — it would reformat `deps/lance` and `deps/lancedb` submodules.
 3. Static assets go in `static/` and will be copied directly into the final `dist/` bundle.
 4. For production self-hosted builds, always use `scripts/build_frontend_selfhosted.sh` (sets `STATICFLOW_API_BASE=/api`). Bare `trunk build --release` falls back to `localhost:3000/api`.

@@ -372,29 +372,10 @@ async fn mark_wish_failed(store: &MusicWishStore, wish_id: &str, message: String
         .await;
 }
 
-// The local launchers export CARGO_TARGET_DIR. Cargo resolves a relative
-// target directory against the working directory of the build command.
-fn cli_target_dir(workdir: &Path, configured: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = configured.filter(|p| !p.as_os_str().is_empty()) {
-        return Ok(workdir.join(path));
-    }
-    if cfg!(target_os = "macos") {
-        return Ok(env::home_dir()
-            .context("missing home directory for sf-cli builds")?
-            .join("static-flow-data/cargo-target/static_flow"));
-    }
-    if Path::new("/mnt/wsl/data4tb").is_dir() {
-        return Ok(PathBuf::from("/mnt/wsl/data4tb/static-flow-data/cargo-target/static_flow"));
-    }
-    Ok(workdir.join("target"))
-}
-
 /// Check the CLI in the shared host profile. The backend manifest participates
 /// in feature resolution even when only the CLI binary is requested.
 async fn ensure_fresh_sf_cli_binary(workdir: &Path) -> Result<PathBuf> {
-    let target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
-    let target = cli_target_dir(&workdir.canonicalize()?, target.as_deref())?;
-    let binary_path = target.join("release-backend/sf-cli");
+    let binary_path = workdir.join("target/release-backend/sf-cli");
     let repo_relative_paths = [
         "crates/cli",
         "crates/import",
@@ -410,7 +391,8 @@ async fn ensure_fresh_sf_cli_binary(workdir: &Path) -> Result<PathBuf> {
         "crates/lance-storage",
         "crates/backend/Cargo.toml",
         "scripts/build_host.sh",
-        "scripts/ci_rust_toolchain_channel.sh",
+        "scripts/local_build.sh",
+        "scripts/guard_macos_build.py",
         "crates/embedding",
         "Cargo.toml",
         "Cargo.lock",
@@ -433,7 +415,7 @@ async fn ensure_fresh_sf_cli_binary(workdir: &Path) -> Result<PathBuf> {
             binary_path = %binary_path.display(),
             "sf-cli binary is stale relative to current checkout; rebuilding before music wish write"
         );
-        build_sf_cli(workdir, &target).await?;
+        build_sf_cli(workdir).await?;
     } else {
         tracing::info!(
             latest_commit_epoch,
@@ -512,11 +494,10 @@ async fn run_capture_command(
         .with_context(|| format!("`{program}` stdout was not utf-8 while trying to {purpose}"))
 }
 
-async fn build_sf_cli(workdir: &Path, target: &Path) -> Result<()> {
+async fn build_sf_cli(workdir: &Path) -> Result<()> {
     let args = ["scripts/build_host.sh", "cli", "--release"];
     let output = Command::new("bash")
         .args(args)
-        .env("CARGO_TARGET_DIR", target)
         .current_dir(workdir)
         .output()
         .await
@@ -591,49 +572,59 @@ async fn send_done_notification(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn worker_follows_external_and_relative_cargo_targets() -> Result<()> {
+    async fn worker_uses_the_cli_built_in_its_checkout() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let checkout = root.path().join("checkout");
-        let external = root.path().join("build artifacts");
-        assert_eq!(cli_target_dir(&checkout, Some(&external))?, external);
-        assert_eq!(
-            cli_target_dir(&checkout, Some(Path::new("local artifacts")))?,
-            checkout.join("local artifacts")
-        );
-        assert_eq!(
-            cli_target_dir(&checkout, None)?,
-            cli_target_dir(&checkout, Some(Path::new("")))?
-        );
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            cli_target_dir(&checkout, None)?,
-            env::home_dir()
-                .context("expected a home directory on macOS")?
-                .join("static-flow-data/cargo-target/static_flow")
-        );
-
-        #[cfg(unix)]
-        {
-            std::fs::create_dir_all(checkout.join("scripts"))?;
-            let build = checkout.join("scripts/build_host.sh");
-            std::fs::write(
-                &build,
-                r#"set -eu
+        let checkout = root.path().join("local checkout");
+        std::fs::create_dir_all(checkout.join("scripts"))?;
+        let build = checkout.join("scripts/build_host.sh");
+        std::fs::write(
+            &build,
+            r#"set -eu
 [[ "$1" == cli && "$2" == --release && "$#" == 2 ]]
-mkdir -p "$CARGO_TARGET_DIR/release-backend"
-touch "$CARGO_TARGET_DIR/release-backend/sf-cli"
+mkdir -p target/release-backend
+touch target/release-backend/sf-cli
 "#,
-            )?;
-            build_sf_cli(&checkout, &external).await?;
-            assert!(external.join("release-backend/sf-cli").is_file());
-            std::fs::write(build, "exit 1")?;
-            assert!(build_sf_cli(&checkout, &external).await.is_err());
-        }
+        )?;
+        run_capture_command(&checkout, "git", &["init", "-q"], "initialize test checkout").await?;
+        run_capture_command(
+            &checkout,
+            "git",
+            &["add", "scripts/build_host.sh"],
+            "stage test builder",
+        )
+        .await?;
+        run_capture_command(
+            &checkout,
+            "git",
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--no-gpg-sign",
+                "-qm",
+                "test builder",
+            ],
+            "record test builder",
+        )
+        .await?;
+        let binary = ensure_fresh_sf_cli_binary(&checkout).await?;
+        assert_eq!(
+            binary,
+            checkout
+                .canonicalize()?
+                .join("target/release-backend/sf-cli")
+        );
+        std::fs::write(build, "exit 1")?;
+        assert!(ensure_fresh_sf_cli_binary(&checkout).await.is_err());
         Ok(())
     }
 }

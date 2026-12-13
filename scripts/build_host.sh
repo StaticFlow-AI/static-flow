@@ -3,7 +3,6 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
-source "$ROOT_DIR/scripts/lib_staticflow_paths.sh"
 
 usage() {
   cat <<'HELP'
@@ -43,9 +42,4 @@ if [[ -n "${BACKEND_FEATURES:-}" ]]; then
   args+=(--features "$BACKEND_FEATURES")
 fi
 
-# Invoke the pinned Cargo even on hosts with a separate cargo in PATH.
-cmd=(rustup run "$(scripts/ci_rust_toolchain_channel.sh)" cargo "${args[@]}" "${targets[@]}")
-if [[ "$(uname -s)" == Darwin ]]; then
-  exec python3 -B scripts/guard_macos_build.py "${cmd[@]}"
-fi
-exec "${cmd[@]}"
+exec "$ROOT_DIR/scripts/local_build.sh" cargo "${args[@]}" "${targets[@]}"

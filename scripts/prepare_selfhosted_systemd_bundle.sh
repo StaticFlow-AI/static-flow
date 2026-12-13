@@ -70,7 +70,7 @@ fi
 
 if [[ "$BUILD_MODE" == "always" || ! -x "$gateway_bin" ]]; then
   log "building gateway release binary via cargo"
-  cargo build -p staticflow-pingora-gateway --profile release-backend >/dev/null
+  scripts/local_build.sh cargo build --locked -p staticflow-pingora-gateway --profile release-backend >/dev/null
 fi
 
 [[ -x "$backend_bin" ]] || fail "missing backend binary: $backend_bin"

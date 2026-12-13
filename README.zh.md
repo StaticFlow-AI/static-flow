@@ -10,18 +10,17 @@ StaticFlow 是一个本地优先的发布平台。Axum、Yew/WASM 和 LanceDB �
 ## 试用 CLI
 
 准备好 Git、Rustup、Python 3.11+、本机编译工具和 `protoc`，在新仓库和空数据目录里运行以下命令。公开构建只需初始化脚本列出的依赖。
+macOS 上请让 PATH 优先使用 [huacnlee/cargo](https://github.com/huacnlee/cargo)，由 Cargo 管理构建目录。
 
 ```bash
 git clone https://github.com/StaticFlow-AI/static-flow.git
 cd static-flow
 scripts/init_public_build_submodules.sh
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
-mkdir -p "$CARGO_TARGET_DIR"
-df -h "$CARGO_TARGET_DIR"
+cargo -V
+df -h . "${CARGO_HOME:-$HOME/.cargo}"
 scripts/build_host.sh cli
-"$CARGO_TARGET_DIR/debug/sf-cli" init --db-path ./data/lancedb
-"$CARGO_TARGET_DIR/debug/sf-cli" query --db-path ./data/lancedb --table articles --limit 10
+./target/debug/sf-cli init --db-path ./data/lancedb
+./target/debug/sf-cli query --db-path ./data/lancedb --table articles --limit 10
 ```
 
 用 `scripts/build_host.sh backend` 构建后端，可[复用 CLI 已编译的存储库](docs/development.md#shared-host-builds)。

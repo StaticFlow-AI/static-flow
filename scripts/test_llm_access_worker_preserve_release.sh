@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 test_dir="$(mktemp -d /tmp/llm-access-worker-preserve-test.XXXXXX)"
 trap 'rm -rf "$test_dir"' EXIT
-mkdir -p "$test_dir/bin" "$test_dir/child" "$test_dir/target/release"
+mkdir -p "$test_dir/bin" "$test_dir/child/target/release"
 printf '[package]\nname="fixture"\nversion="0.0.0"\n' > "$test_dir/child/Cargo.toml"
-printf 'CARGO_TARGET_DIR=%q\nGCP_SSH_KEY=%q\nGCP_DEST=fixture-host\nREMOTE_RELEASE_DIR=/tmp/fixture-release\n' \
-  "$test_dir/target" "$test_dir/fixture-key" > "$test_dir/config.env"
+printf 'GCP_SSH_KEY=%q\nGCP_DEST=fixture-host\nREMOTE_RELEASE_DIR=/tmp/fixture-release\n' \
+  "$test_dir/fixture-key" > "$test_dir/config.env"
 touch "$test_dir/fixture-key"
 cat > "$test_dir/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -21,9 +21,11 @@ esac
 SH
 cat > "$test_dir/bin/cargo" <<'SH'
 #!/usr/bin/env bash
+if [[ "$1" == -V ]]; then echo "cargo (huacnlee/cargo fixture)"; exit 0; fi
+[[ -z "${CARGO_TARGET_DIR:-}" && "$PWD" -ef "$LLM_ACCESS_DIR" ]] || exit 1
 [[ "$1" == build ]] || exit 1
-printf '#!/bin/sh\nexit 0\n' > "$CARGO_TARGET_DIR/release/llm-access-usage-worker"
-chmod +x "$CARGO_TARGET_DIR/release/llm-access-usage-worker"
+printf '#!/bin/sh\nexit 0\n' > "$PWD/target/release/llm-access-usage-worker"
+chmod +x "$PWD/target/release/llm-access-usage-worker"
 SH
 cat > "$test_dir/bin/scp" <<'SH'
 #!/usr/bin/env bash

@@ -14,18 +14,18 @@ review, music requests and article imports.
 
 Install Git, Rustup, Python 3.11+, a native compiler and `protoc`. Use a fresh checkout
 and an empty data directory. Only public build dependencies are required.
+On macOS, put [huacnlee/cargo](https://github.com/huacnlee/cargo) first on PATH.
+Leave Cargo's build directories at their defaults.
 
 ```bash
 git clone https://github.com/StaticFlow-AI/static-flow.git
 cd static-flow
 scripts/init_public_build_submodules.sh
-ROOT_DIR="$PWD"
-source scripts/lib_staticflow_paths.sh
-mkdir -p "$CARGO_TARGET_DIR"
-df -h "$CARGO_TARGET_DIR"
+cargo -V
+df -h . "${CARGO_HOME:-$HOME/.cargo}"
 scripts/build_host.sh cli
-"$CARGO_TARGET_DIR/debug/sf-cli" init --db-path ./data/lancedb
-"$CARGO_TARGET_DIR/debug/sf-cli" query --db-path ./data/lancedb --table articles --limit 10
+./target/debug/sf-cli init --db-path ./data/lancedb
+./target/debug/sf-cli query --db-path ./data/lancedb --table articles --limit 10
 ```
 
 Build the backend with `scripts/build_host.sh backend` to [reuse the same storage libraries](docs/development.md#shared-host-builds).

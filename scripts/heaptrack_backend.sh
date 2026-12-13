@@ -21,8 +21,8 @@ fail() { echo "[heaptrack-backend][ERROR] $*" >&2; exit 1; }
 command -v heaptrack >/dev/null 2>&1 || fail "heaptrack not found. Install: sudo apt install heaptrack heaptrack-gui"
 
 BACKEND_BIN=""
-if [[ -x "$CARGO_TARGET_DIR/release-backend/static-flow-backend" ]]; then
-  BACKEND_BIN="$CARGO_TARGET_DIR/release-backend/static-flow-backend"
+if [[ -x "$ROOT_DIR/target/release-backend/static-flow-backend" ]]; then
+  BACKEND_BIN="$ROOT_DIR/target/release-backend/static-flow-backend"
 elif [[ -x "$ROOT_DIR/bin/static-flow-backend" ]]; then
   BACKEND_BIN="$ROOT_DIR/bin/static-flow-backend"
 else

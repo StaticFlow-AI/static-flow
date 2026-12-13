@@ -6,17 +6,8 @@
 
 # Binary output directory
 BIN_DIR ?= ./bin
-ifndef CARGO_TARGET_DIR
-export CARGO_TARGET_DIR := $(shell bash -c 'ROOT_DIR="$$PWD"; source scripts/lib_staticflow_paths.sh; printf "%s" "$$CARGO_TARGET_DIR"')
-endif
-CARGO_TARGET_ROOT ?= $(CARGO_TARGET_DIR)
 export CARGO_BUILD_JOBS ?= 4
-ifeq ($(shell uname -s),Darwin)
-BUILD_GUARD := python3 -B scripts/guard_macos_build.py
-endif
-CARGO ?= $(BUILD_GUARD) rustup run $(shell scripts/ci_rust_toolchain_channel.sh) cargo
-TARGET_DIR ?= $(CARGO_TARGET_ROOT)/release
-BACKEND_TARGET_DIR ?= $(CARGO_TARGET_ROOT)/release-backend
+HOST_CARGO := scripts/local_build.sh cargo
 export BACKEND_DEFAULT_FEATURES ?= 1
 export BACKEND_FEATURES ?=
 BACKEND_BIN_NAME ?= static-flow-backend
@@ -51,7 +42,7 @@ help:
 install:
 	@echo "🔧 安装依赖..."
 	@rustup target add wasm32-unknown-unknown
-	@cargo install trunk --locked || true
+	@command -v trunk >/dev/null || $(HOST_CARGO) install trunk --locked
 	@cd crates/frontend && npm install
 	@echo "✅ 依赖安装完成"
 
@@ -74,40 +65,39 @@ dev-backend-build:
 dev-backend-run:
 	@echo "🔧 启动后端（http://localhost:3000）..."
 	@[ -f crates/backend/.env ] || cp crates/backend/.env.example crates/backend/.env
-	@RUST_LOG=info "$(CARGO_TARGET_ROOT)/debug/static-flow-backend"
+	@RUST_LOG=info "$(CURDIR)/target/debug/static-flow-backend"
 
 # 启动前端
 dev-frontend:
 	@echo "🎨 启动前端（http://localhost:8080）..."
-	@cd crates/frontend && trunk serve --open
+	@cd crates/frontend && ../../scripts/local_build.sh trunk serve --open --dist dist-dev
 
-# 构建项目（前端走自托管脚本，避免裸 trunk build --release 指向 localhost:3000/api）
+# 只在 release-backend 中构建存储依赖。全工作区 release 会通过业务库再次引入 LanceDB。
 build:
 	@echo "📦 构建项目..."
 	@scripts/build_host.sh both --release
-	@$(CARGO) build --locked --workspace --release --exclude static-flow-lance \
-		--exclude static-flow-store --exclude sf-cli --exclude static-flow-backend
+	@$(HOST_CARGO) build --locked --release --bins -p staticflow-pingora-gateway -p static-flow-media
 	@bash scripts/build_frontend_selfhosted.sh
 	@echo "✅ 构建完成"
 
 # 检查代码
 check:
-	@$(CARGO) check --locked --workspace
+	@$(HOST_CARGO) check --locked --workspace
 
 # 运行测试
 test:
-	@$(CARGO) test --locked --workspace
+	@$(HOST_CARGO) test --locked --workspace
 
 # 清理
 clean:
-	@cargo clean
+	@$(HOST_CARGO) clean
 	@rm -rf crates/frontend/dist
 	@rm -rf $(BIN_DIR)
 
 # 停止服务
 stop:
 	@echo "🛑 停止服务..."
-	@ps -axo pid=,command= | awk -v bin="$(CARGO_TARGET_ROOT)/debug/static-flow-backend" \
+	@ps -axo pid=,command= | awk -v bin="$(CURDIR)/target/debug/static-flow-backend" \
 		'{pid=$$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); if ($$0 == bin) print pid}' | \
 		while read -r pid; do kill -INT "$$pid" 2>/dev/null || true; done
 	@-pkill -INT -f "trunk serve" 2>/dev/null || true
@@ -130,8 +120,8 @@ fmt:
 
 # Lint 检查
 lint:
-	@$(CARGO) clippy --locked --workspace --exclude static-flow-frontend --no-deps --all-targets -- -D warnings
-	@$(CARGO) clippy --locked -p static-flow-frontend --no-deps --target wasm32-unknown-unknown -- -D warnings
+	@$(HOST_CARGO) clippy --locked --workspace --exclude static-flow-frontend --no-deps --all-targets -- -D warnings
+	@$(HOST_CARGO) clippy --locked -p static-flow-frontend --no-deps --target wasm32-unknown-unknown -- -D warnings
 
 # 完整检查
 ci: lint test check
@@ -151,9 +141,9 @@ bin:
 		exit 1; \
 	fi
 	@echo "📦 编译 $(BIN) ..."
-	@$(CARGO) build --locked -p $(BIN) --release
+	@$(HOST_CARGO) build --locked -p $(BIN) --release
 	@mkdir -p "$(BIN_DIR)"
-	@cp "$(TARGET_DIR)/$(BIN)" "$(BIN_DIR)/$(BIN)"
+	@cp "$(CURDIR)/target/release/$(BIN)" "$(BIN_DIR)/$(BIN)"
 	@echo "✅ 输出: $(BIN_DIR)/$(BIN)"
 endif
 
@@ -165,25 +155,25 @@ bin-cli:
 	@echo "📦 编译 sf-cli ..."
 	@scripts/build_host.sh cli --release
 	@mkdir -p "$(BIN_DIR)"
-	@cp "$(BACKEND_TARGET_DIR)/sf-cli" "$(BIN_DIR)/.sf-cli.tmp" && mv -f "$(BIN_DIR)/.sf-cli.tmp" "$(BIN_DIR)/sf-cli"
+	@cp "$(CURDIR)/target/release-backend/sf-cli" "$(BIN_DIR)/.sf-cli.tmp" && mv -f "$(BIN_DIR)/.sf-cli.tmp" "$(BIN_DIR)/sf-cli"
 	@echo "✅ 输出: $(BIN_DIR)/sf-cli"
 
 # 编译 backend binary (release-backend profile: keeps symbols for memory profiler)
 bin-backend:
 	@echo "📦 编译 static-flow-backend ..."
-	@CARGO_BUILD_JOBS=1 scripts/build_host.sh backend --release
+	@scripts/build_host.sh backend --release
 	@mkdir -p "$(BIN_DIR)"
 	@tmp_bin="$(BIN_DIR)/.$(BACKEND_BIN_NAME).tmp"; \
-	cp "$(BACKEND_TARGET_DIR)/static-flow-backend" "$$tmp_bin" && \
+	cp "$(CURDIR)/target/release-backend/static-flow-backend" "$$tmp_bin" && \
 	mv -f "$$tmp_bin" "$(BIN_DIR)/$(BACKEND_BIN_NAME)"
 	@echo "✅ 输出: $(BIN_DIR)/$(BACKEND_BIN_NAME)"
 
 # 编译 media service binary (release-backend profile for consistency with backend deployments)
 bin-media:
 	@echo "📦 编译 static-flow-media ..."
-	@$(CARGO) build --locked -p static-flow-media --profile release-backend
+	@$(HOST_CARGO) build --locked -p static-flow-media --profile release-backend
 	@mkdir -p "$(BIN_DIR)"
-	@cp "$(BACKEND_TARGET_DIR)/static-flow-media" "$(BIN_DIR)/$(MEDIA_BIN_NAME)"
+	@cp "$(CURDIR)/target/release-backend/static-flow-media" "$(BIN_DIR)/$(MEDIA_BIN_NAME)"
 	@echo "✅ 输出: $(BIN_DIR)/$(MEDIA_BIN_NAME)"
 
 # 编译所有 Rust binary
