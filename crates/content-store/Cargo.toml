@@ -21,3 +21,6 @@ static-flow-shared = { path = "../shared" }
 static-flow-table-maintenance = { path = "../table-maintenance" }
 tokio = { workspace = true }
 tracing = "0.1"
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -14,3 +14,6 @@ fs2 = "0.4"
 futures = { workspace = true }
 static-flow-lance = { workspace = true }
 tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

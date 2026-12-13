@@ -45,7 +45,8 @@ cutover. Use temporary databases and fake peers. Avoid live data in tests.
 - On the Mac use [huacnlee/cargo](https://github.com/huacnlee/cargo) on PATH
   with each workspace’s pinned rustc. Leave target directories unset and
   preserve the shared caches. Use `scripts/build_host.sh cli`, `backend` or
-  `both` to reuse LanceDB. For other local builds use `scripts/local_build.sh`
+  `both` to reuse LanceDB. Keep ThinLTO and serial release links on the Mac
+  to limit swap. For other local builds use `scripts/local_build.sh`
   from the intended workspace as described in [development](docs/development.md#local-builds).
 - Enumerate changed files and check Lance and LanceDB status before formatting.
   Stop on unexpected edits. Run pinned rustfmt on exact changed Rust files

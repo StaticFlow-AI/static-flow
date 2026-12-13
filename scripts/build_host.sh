@@ -10,13 +10,14 @@ Usage: scripts/build_host.sh {libs|cli|backend|both} [--release] [--json]
   libs       Warm the host libraries without linking a binary
   cli        Build sf-cli
   backend    Build static-flow-backend
-  both       Build both binaries in one Cargo invocation
+  both       Build both binaries (serial release links on macOS)
   --release  Use the shared release-backend profile instead of debug
   --json     Emit Cargo JSON messages on stdout
 HELP
 }
 
-case "${1:-}" in
+mode="${1:-}"
+case "$mode" in
   libs)    targets=(--lib) ;;
   cli)     targets=(--bin sf-cli) ;;
   backend) targets=(--bin static-flow-backend) ;;
@@ -28,9 +29,10 @@ shift
 
 args=(build --locked --jobs "${CARGO_BUILD_JOBS:-4}"
       -p static-flow-lance -p sf-cli -p static-flow-backend)
+release=false
 for flag in "$@"; do
   case "$flag" in
-    --release) args+=(--profile release-backend) ;;
+    --release) release=true; args+=(--profile release-backend) ;;
     --json) args+=(--message-format=json-render-diagnostics) ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -42,4 +44,10 @@ if [[ -n "${BACKEND_FEATURES:-}" ]]; then
   args+=(--features "$BACKEND_FEATURES")
 fi
 
+# Keep dependency compilation parallel, but never run both large Mac links
+# together. The identical package selection lets the second build reuse them.
+if [[ "$mode" == both && "$release" == true && "$(uname -s)" == Darwin ]]; then
+  "$ROOT_DIR/scripts/local_build.sh" cargo "${args[@]}" --bin sf-cli
+  targets=(--bin static-flow-backend)
+fi
 exec "$ROOT_DIR/scripts/local_build.sh" cargo "${args[@]}" "${targets[@]}"

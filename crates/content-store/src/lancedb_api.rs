@@ -3926,12 +3926,7 @@ fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::Arc,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::{fs, path::PathBuf, sync::Arc};
 
     use anyhow::Result;
     use static_flow_lance::storage::table_uses_stable_row_ids;
@@ -4114,9 +4109,8 @@ mod tests {
 
     #[tokio::test]
     async fn connect_bootstraps_aux_tables() {
-        let dir = temp_db_dir();
-        fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
 
         let store = StaticFlowDataStore::connect(&uri)
             .await
@@ -4130,8 +4124,6 @@ mod tests {
             .api_behavior_table()
             .await
             .expect("api_behavior_events table should exist after connect");
-
-        fs::remove_dir_all(&dir).expect("cleanup temp db dir");
     }
 
     #[test]
@@ -4250,9 +4242,8 @@ mod tests {
         const ROWS_PER_BATCH: usize = 8;
         const TOTAL_ROWS: usize = BATCHES * ROWS_PER_BATCH;
 
-        let dir = temp_db_dir();
-        fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
         let store = Arc::new(
             StaticFlowDataStore::connect(&uri)
                 .await
@@ -4394,18 +4385,15 @@ mod tests {
              after={fragment_count_after}"
         );
         assert!(
-            count_regular_files(&dir.join("api_behavior_events.lance/_indices")) == 0,
+            count_regular_files(&dir.path().join("api_behavior_events.lance/_indices")) == 0,
             "stable-row-id compaction should not leave frag_reuse index files behind"
         );
-
-        fs::remove_dir_all(&dir).expect("cleanup temp db dir");
     }
 
     #[tokio::test]
     async fn list_api_behavior_events_with_limit_returns_newest_rows() {
-        let dir = temp_db_dir();
-        fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
         let store = StaticFlowDataStore::connect(&uri)
             .await
             .expect("connect temp db");
@@ -4438,16 +4426,6 @@ mod tests {
         assert_eq!(all_rows.len(), 64);
         assert_eq!(all_rows.first().map(|row| row.occurred_at), Some(base_ms + 63_000));
         assert_eq!(all_rows.last().map(|row| row.occurred_at), Some(base_ms));
-
-        fs::remove_dir_all(&dir).expect("cleanup temp db dir");
-    }
-
-    fn temp_db_dir() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time")
-            .as_nanos();
-        std::env::temp_dir().join(format!("staticflow-api-behavior-test-{nanos}"))
     }
 
     fn make_api_behavior_input(index: usize, occurred_at: i64) -> NewApiBehaviorEventInput {

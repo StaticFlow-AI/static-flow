@@ -22,8 +22,11 @@ class HostBuildTests(unittest.TestCase):
             mock = Path(tmp) / "cargo"
             mock.write_text(
                 '#!/bin/sh\n'
-                'if [ "$1" = -V ]; then echo "cargo 1.100.1"; exit 0; fi\n'
+                'if [ "$1" = -V ]; then echo "$MOCK_CARGO_VERSION"; exit 0; fi\n'
                 'test -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR$CARGO_BUILD_BUILD_DIR" || exit 1\n'
+                'if [ -n "$CARGO_PROFILE_RELEASE_BACKEND_LTO" ]; then\n'
+                '  echo "$CARGO_PROFILE_RELEASE_BACKEND_LTO/$CARGO_BUILD_GC_MAX_SIZE"\n'
+                'fi\n'
                 'printf "%s\\n" "$@"\n'
             )
             mock.chmod(0o755)
@@ -34,8 +37,10 @@ class HostBuildTests(unittest.TestCase):
             platform.chmod(0o755)
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                        CARGO_TARGET_DIR="old", CARGO_BUILD_TARGET_DIR="old", CARGO_BUILD_BUILD_DIR="old",
-                       CARGO_BUILD_JOBS="2",
+                       CARGO_BUILD_JOBS="2", MOCK_CARGO_VERSION="cargo 1.100.1",
                        BACKEND_DEFAULT_FEATURES="1", BACKEND_FEATURES="")
+            env.pop("CARGO_PROFILE_RELEASE_BACKEND_LTO", None)
+            env.pop("CARGO_BUILD_GC_MAX_SIZE", None)
 
             def arguments(*args):
                 return subprocess.check_output([BUILD, *args], env=env, cwd=tmp, text=True).splitlines()
@@ -57,6 +62,24 @@ class HostBuildTests(unittest.TestCase):
             rejected = subprocess.run([BUILD, "cli"], env=env, cwd=tmp, text=True, capture_output=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("huacnlee/cargo", rejected.stderr)
+
+            # Simulate the Mac even on low-disk Linux runners. The guard has
+            # its own test below. Keep the actual launcher and Cargo arguments.
+            for name, body in {
+                "rustc": 'echo "$PWD"',
+                "python3": 'test "$1" = -B && test "$(basename "$2")" = guard_macos_build.py || exit 1\n'
+                           'shift 2\nexec "$@"',
+            }.items():
+                shim = Path(tmp) / name
+                shim.write_text(f"#!/bin/sh\n{body}\n")
+                shim.chmod(0o755)
+            env.update(MOCK_CARGO_VERSION="cargo (huacnlee/cargo fixture)",
+                       BACKEND_DEFAULT_FEATURES="1", BACKEND_FEATURES="")
+            release = common + ["--profile", "release-backend"]
+            self.assertEqual(arguments("both", "--release"),
+                             ["thin/16 GiB"] + release + cli + ["thin/16 GiB"] + release + backend)
+            env.update(CARGO_PROFILE_RELEASE_BACKEND_LTO="fat", CARGO_BUILD_GC_MAX_SIZE="8 GiB")
+            self.assertEqual(arguments("cli", "--release"), ["fat/8 GiB"] + release + cli)
 
     def test_release_build_selects_storage_in_only_one_profile(self):
         plan = subprocess.check_output(["make", "-n", "build"], cwd=BUILD.parent.parent, text=True)

@@ -7683,6 +7683,7 @@ dependencies = [
  "static-flow-lance",
  "static-flow-shared",
  "static-flow-table-maintenance",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -7932,6 +7933,7 @@ dependencies = [
  "fs2",
  "futures",
  "static-flow-lance",
+ "tempfile",
  "tokio",
 ]
 

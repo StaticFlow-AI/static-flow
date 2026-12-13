@@ -17,6 +17,13 @@ if [[ "$(uname -s)" == Darwin ]]; then
   # Subcommands such as cargo-clippy can invoke Cargo again.
   CARGO="$(command -v cargo)"
   export CARGO
+  if [[ "$PWD" -ef "$script_dir/.." || "$PWD" -ef "$script_dir/../crates/frontend" ]]; then
+    # The fork's automatic budget evicts recently used Lance crates when
+    # switching between workspace tests and optimized host builds.
+    export CARGO_BUILD_GC_MAX_SIZE="${CARGO_BUILD_GC_MAX_SIZE:-16 GiB}"
+    # Full LTO for the embedded engine can fill the Mac's disk with swap.
+    export CARGO_PROFILE_RELEASE_BACKEND_LTO="${CARGO_PROFILE_RELEASE_BACKEND_LTO:-thin}"
+  fi
   if [[ "$1" == cargo && -z "${DUCKDB_LIB_DIR:-}" && "$PWD" -ef "$script_dir/../deps/llm-access" ]]; then
     case "${2:-}" in
       build|check|clippy|run|test) python3 -B scripts/setup_macos_duckdb.py ;;

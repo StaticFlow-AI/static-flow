@@ -517,13 +517,7 @@ async fn optimize_dirty_indices_if_needed(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::HashSet,
-        fs::OpenOptions,
-        path::PathBuf,
-        sync::Arc,
-        time::{Duration, SystemTime, UNIX_EPOCH},
-    };
+    use std::{collections::HashSet, fs::OpenOptions, sync::Arc, time::Duration};
 
     use fs2::FileExt;
     use static_flow_lance::{
@@ -540,16 +534,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn maintenance_locks_follow_a_database_symlink() -> std::io::Result<()> {
-        let dir = temp_db_dir();
-        let target = dir.join("generation");
-        let alias = dir.join("lancedb");
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("generation");
+        let alias = dir.path().join("lancedb");
         std::fs::create_dir_all(&target)?;
         std::os::unix::fs::symlink(&target, &alias)?;
         assert_eq!(
             local_table_rewrite_lock_path(alias.to_str().expect("UTF-8 symlink path"), "images"),
             local_table_rewrite_lock_path(target.to_str().expect("UTF-8 database path"), "images")
         );
-        std::fs::remove_dir_all(dir)
+        dir.close()
     }
 
     #[test]
@@ -568,9 +562,8 @@ mod tests {
 
     #[tokio::test]
     async fn count_small_fragments_reads_fragment_metadata_without_stats() {
-        let dir = temp_db_dir();
-        std::fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
         let db = connect(&uri).execute().await.expect("connect temp db");
         let schema = Arc::new(Schema::new(vec![Field::new("value", DataType::Int32, false)]));
 
@@ -603,15 +596,12 @@ mod tests {
             .await
             .expect("count small fragments");
         assert_eq!(small, 3);
-
-        std::fs::remove_dir_all(&dir).expect("cleanup temp db dir");
     }
 
     #[tokio::test]
     async fn prune_runs_even_when_compaction_is_skipped_below_threshold() {
-        let dir = temp_db_dir();
-        std::fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
         let db = connect(&uri).execute().await.expect("connect temp db");
         let schema = Arc::new(Schema::new(vec![Field::new("value", DataType::Int32, false)]));
 
@@ -667,17 +657,14 @@ mod tests {
             .expect("list versions after prune")
             .len();
         assert_eq!(version_count_after, 1);
-
-        std::fs::remove_dir_all(&dir).expect("cleanup temp db dir");
     }
 
     #[tokio::test]
     async fn check_opened_table_and_compact_optimizes_dirty_indices_when_needed() {
         use static_flow_lance::lancedb::index::{scalar::BTreeIndexBuilder, Index};
 
-        let dir = temp_db_dir();
-        std::fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
         let db = connect(&uri).execute().await.expect("connect temp db");
         let schema = Arc::new(Schema::new(vec![Field::new("value", DataType::Int32, false)]));
 
@@ -739,15 +726,12 @@ mod tests {
             .expect("index stats exist");
         assert_eq!(stats_after.num_unindexed_rows, 0);
         assert_eq!(table.count_rows(None).await.expect("count rows"), 200);
-
-        std::fs::remove_dir_all(&dir).expect("cleanup temp db dir");
     }
 
     #[tokio::test]
     async fn check_and_compact_waits_for_rewrite_lock_before_pruning_versions() {
-        let dir = temp_db_dir();
-        std::fs::create_dir_all(&dir).expect("create temp db dir");
-        let uri = dir.to_string_lossy().to_string();
+        let dir = tempfile::tempdir().expect("create temp db dir");
+        let uri = dir.path().to_string_lossy();
         let db = connect(&uri).execute().await.expect("connect temp db");
         let schema = Arc::new(Schema::new(vec![Field::new("value", DataType::Int32, false)]));
 
@@ -828,15 +812,5 @@ mod tests {
         assert_eq!(result.action, CompactAction::SkippedBelowThreshold);
         assert!(result.pruned, "maintenance should prune versions once it acquires the lock");
         assert!(!result.compacted, "locked maintenance must not compact table files");
-
-        std::fs::remove_dir_all(&dir).expect("cleanup temp db dir");
-    }
-
-    fn temp_db_dir() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time")
-            .as_nanos();
-        std::env::temp_dir().join(format!("staticflow-optimize-test-{nanos}"))
     }
 }

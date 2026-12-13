@@ -66,6 +66,20 @@ host profile. The Makefile export targets use it too. Rebuild a current CLI
 before storage writes. Avoid stale `bin/sf-cli` snapshots. Follow the
 [storage invariants](operations.md) and verify records after publishing.
 
+On macOS the launcher uses [ThinLTO](https://doc.rust-lang.org/cargo/reference/profiles.html#lto)
+for `release-backend`. Full LTO on the embedded engine pushed swap usage
+past the disk guard on the shared Mac. `both --release` links the CLI and
+backend one at a time while keeping dependency compilation parallel.
+Under memory pressure use `CARGO_BUILD_JOBS=2 scripts/build_host.sh both --release`.
+Keep the same LTO setting on both builds. Changing `CARGO_PROFILE_RELEASE_BACKEND_LTO`
+creates a different set of artifacts. Linux and WASM keep their manifest settings.
+
+The Mac launcher also sets the fork's [project cache limit](https://github.com/huacnlee/cargo#what-changes)
+to 16 GiB for StaticFlow. The automatic limit can evict Lance test artifacts
+after an optimized build. The limit applies during garbage collection and
+reserves no space. Override it with `CARGO_BUILD_GC_MAX_SIZE`. Shared
+dependencies and child workspaces keep their own settings.
+
 `make build` builds the CLI and backend together, then selects only the
 gateway and media service for the regular release profile. Building the
 entire workspace in that second step pulls LanceDB back in through the
