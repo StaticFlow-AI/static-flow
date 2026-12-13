@@ -1,5 +1,6 @@
 //! Inline clipboard control shared by public instructions and admin tables.
 
+use gloo_timers::callback::Timeout;
 use wasm_bindgen::prelude::*;
 use yew::prelude::*;
 
@@ -31,18 +32,33 @@ pub struct CopyButtonProps {
     pub title: AttrValue,
 }
 
+#[derive(Default)]
+struct CopyFeedback {
+    attempt: u64,
+    reset: Option<Timeout>,
+}
+
+impl CopyFeedback {
+    // A browser permission prompt can outlive the value or a later click.
+    fn invalidate(&mut self) -> u64 {
+        self.reset = None;
+        self.attempt = self.attempt.wrapping_add(1);
+        self.attempt
+    }
+}
+
 /// Inline copy button that flips to a checkmark for ~1.2s after copying.
 #[function_component(CopyButton)]
 pub fn copy_button(props: &CopyButtonProps) -> Html {
     let copied = use_state(|| None);
-    let reset = use_mut_ref(|| None);
+    let feedback = use_mut_ref(CopyFeedback::default);
     {
         let copied = copied.clone();
-        let reset = reset.clone();
+        let feedback = feedback.clone();
         use_effect_with(props.text.clone(), move |_| {
             copied.set(None);
             move || {
-                reset.borrow_mut().take();
+                feedback.borrow_mut().invalidate();
             }
         });
     }
@@ -50,12 +66,17 @@ pub fn copy_button(props: &CopyButtonProps) -> Html {
         let text = props.text.clone();
         let copied = copied.clone();
         Callback::from(move |_: MouseEvent| {
-            let (text, copied, reset) = (text.clone(), copied.clone(), reset.clone());
+            let (text, copied, feedback) = (text.clone(), copied.clone(), feedback.clone());
+            let attempt = feedback.borrow_mut().invalidate();
+            copied.set(None);
             wasm_bindgen_futures::spawn_local(async move {
                 let success = copy_to_clipboard(&text).await;
+                if feedback.borrow().attempt != attempt {
+                    return;
+                }
                 copied.set(Some(success));
                 let delay = if success { 1_200 } else { 3_500 };
-                *reset.borrow_mut() = Some(gloo_timers::callback::Timeout::new(delay, move || {
+                feedback.borrow_mut().reset = Some(Timeout::new(delay, move || {
                     copied.set(None);
                 }));
             });
