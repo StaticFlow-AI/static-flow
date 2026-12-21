@@ -15,11 +15,14 @@ use crate::{
 struct Journal {
     html: &'static str,
     cuts: &'static str,
+    // Chapter numbers follow the one-based numbering in the edit list.
+    picks: &'static [usize],
 }
 
 fn journal(id: &str) -> Option<Journal> {
     match id {
         "three-days-of-happiness" => Some(Journal {
+            picks: &[4, 8, 14, 19, 22],
             html: include_str!(
                 "../../../../../video/works/three-days-of-happiness/production.html"
             ),
@@ -27,6 +30,12 @@ fn journal(id: &str) -> Option<Journal> {
         }),
         _ => None,
     }
+}
+
+pub(super) fn picks(id: &str) -> Option<&'static [usize]> {
+    journal(id)
+        .map(|work| work.picks)
+        .filter(|picks| !picks.is_empty())
 }
 
 pub(super) fn journal_link(id: &str) -> Html {

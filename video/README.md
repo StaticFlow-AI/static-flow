@@ -91,7 +91,7 @@ python3 -B video/verify.py "$STAGE/release/manifest.json" \
 * 文章根节点用 `<article class="journal" data-fps="24">`，帧率要与剪辑表一致。使用 `data-cover` 标记封面图片。
 * 按钮上的 `data-clip="29 43"` 表示播放成片第 29 到 43 秒。用 `data-title` 指定弹窗名称。用 `data-still="4"` 引用第 4 章的缩略图，章节从 1 开始。
 * `data-edit-chart` 放置逐段时间线。逐章记录用 `details[data-scene]`，里面放 `button[data-watch]`。网站从同一份发行清单生成中日对白和回放入口。剪辑表使用 [cut_report.py](cut_report.py) 要求的列顺序，不要在别名中加逗号。
-* 站内版本需要在 [journal.rs](../crates/frontend/src/pages/video/journal.rs) 登记已审核的作品 ID、正文和剪辑表。登记后列表和详情页自动显示「制作实录」。正文随前端编译，LanceDB 只提供媒体和结构化时间轴。增加文章需重新构建前端。
+* 站内版本需要在 [journal.rs](../crates/frontend/src/pages/video/journal.rs) 登记已审核的作品 ID、正文和剪辑表。登记后列表和详情页自动显示「制作实录」。用 `picks` 指定首页精选片段，填写 1 到 5 个从 1 开始的章节号。最新作品会展示对应的剧照、时间和标题，留空数组即可关闭。正文随前端编译，LanceDB 只提供媒体和结构化时间轴。增加文章需重新构建前端。
 * 本机版本用 [journal.py](journal.py) 把同一套样式、脚本、海报、缩略图和清单写进单个 HTML。它只引用旁边的 MP4。下面接着第 2 步的变量执行，输出文件需为新路径。
 
 ```bash

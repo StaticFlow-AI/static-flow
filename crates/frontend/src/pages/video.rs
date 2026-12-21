@@ -77,7 +77,7 @@ fn notice(message: &str) -> Html {
     html! { <p class="film-notice" role="status">{message.to_owned()}</p> }
 }
 
-fn card(info: &VideoInfo, hit: Option<&VideoHit>) -> Html {
+fn card(info: &VideoInfo, hit: Option<&VideoHit>, featured: bool) -> Html {
     let start = hit.map_or(0, |hit| hit.at_ms);
     let chapter = hit.and_then(|h| h.chapter.as_ref());
     let title = info.title.clone();
@@ -87,10 +87,16 @@ fn card(info: &VideoInfo, hit: Option<&VideoHit>) -> Html {
     let query = (start > 0).then_some(TimeQuery {
         t: f64::from(start) / 1000.0,
     });
+    let heading = match (featured, title.split_once(" · ")) {
+        (true, Some((work, subtitle))) => html! {
+            <>{work.to_owned()}<span class="sr-only">{" · "}</span><span class="film-subtitle">{subtitle.to_owned()}</span></>
+        },
+        _ => html! { {title.clone()} },
+    };
     html! {
-        <article class="film-card">
+        <article class={classes!("film-card",featured.then_some("film-feature"))}>
             <Link<Route,TimeQuery> to={target.clone()} query={query.clone()} classes="film-poster">
-                <img src={api::url(&info.id,"poster")} alt={format!("《{title}》海报")} loading="lazy"
+                <img src={api::url(&info.id,"poster")} alt={format!("《{title}》海报")} loading={if featured {"eager"} else {"lazy"}}
                      width={info.width.to_string()} height={info.height.to_string()} />
                 <span class="film-duration">{time(info.duration_ms)}</span>
             </Link<Route,TimeQuery>>
@@ -100,7 +106,7 @@ fn card(info: &VideoInfo, hit: Option<&VideoHit>) -> Html {
                     <span>{format!("{}p",info.height)}</span>
                     if let Some(tag) = info.tags.first() { <span>{tag.clone()}</span> }
                 </div>
-                <h2><Link<Route,TimeQuery> to={target.clone()} query={query.clone()}>{title}</Link<Route,TimeQuery>></h2>
+                <h2><Link<Route,TimeQuery> to={target.clone()} query={query.clone()}>{heading}</Link<Route,TimeQuery>></h2>
                 if let Some(scene) = chapter {
                     <div class="film-match">
                         <strong>{format!("{}　{}",time(start),scene.title)}</strong>
@@ -121,7 +127,62 @@ fn card(info: &VideoInfo, hit: Option<&VideoHit>) -> Html {
                 {journal::journal_link(&info.id)}
                 </div>
             </div>
+            if featured {
+                if let Some(picks) = journal::picks(&info.id) {
+                    <Highlights id={info.id.clone()} {picks}/>
+                }
+            }
         </article>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct HighlightProps {
+    id: String,
+    picks: &'static [usize],
+}
+
+#[function_component(Highlights)]
+fn highlights(props: &HighlightProps) -> Html {
+    let release =
+        use_request(
+            props.id.clone(),
+            |id, signal| async move { api::detail(&id, Some(&signal)).await },
+        );
+    let target = Route::VideoPlayer {
+        id: props.id.clone(),
+    };
+    let sheet = api::url(&props.id, "storyboard");
+    let Some(result) = release else {
+        return html! { <div class="film-picks film-loading" aria-busy="true" /> };
+    };
+    let Ok(video) = result else {
+        return html! { <div class="film-picks">{notice("片段暂时无法加载，请打开影片查看章节。")}</div> };
+    };
+    let count = video.chapters.len();
+    html! {
+        <nav class="film-picks" aria-label="精选片段">
+            <div class="film-picks-heading">
+                <h3>{"从这一幕开始"}</h3>
+                <Link<Route> to={target.clone()}>{format!("全部 {count} 章 →")}</Link<Route>>
+            </div>
+            <div class="film-frames">
+                {for props.picks.iter().filter_map(|number| {
+                    let index = number.checked_sub(1)?;
+                    let scene = video.chapters.get(index)?;
+                    let query = TimeQuery { t: f64::from(scene.start_ms) / 1000.0 };
+                    Some(html! {
+                        <Link<Route,TimeQuery> to={target.clone()} query={query} classes="film-frame">
+                            <span class="film-frame-still" aria-hidden="true" style={player::sheet_style(&sheet,index,count)}/>
+                            <span class="film-frame-text">
+                                <time>{time(scene.start_ms)}</time>
+                                {scene.title.clone()}
+                            </span>
+                        </Link<Route,TimeQuery>>
+                    })
+                })}
+            </div>
+        </nav>
     }
 }
 
@@ -169,7 +230,7 @@ pub(crate) fn video_library() -> Html {
                     let next = {let offset=offset.clone();Callback::from(move |_|offset.set(*offset+LIMIT))};
                     html!{<>
                         if total==0 { {notice("暂时还没有发布影片。")} }
-                        <div class="film-stack">{ for items.iter().map(|video|card(video,None)) }</div>
+                        <div class="film-stack">{ for items.iter().enumerate().map(|(i,video)|card(video,None,*offset==0 && i==0)) }</div>
                         if total>LIMIT {
                             <nav aria-label="影片翻页" class="film-pages">
                                 <button type="button" disabled={*offset==0} onclick={prev}>{"上一页"}</button>
@@ -214,7 +275,7 @@ pub(crate) fn video_results(props: &ResultsProps) -> Html {
                     None=>notice("正在查找片段…"),
                     Some(Err(error))=>notice(&error),
                     Some(Ok(items)) if items.is_empty()=>notice("没有匹配的片段。试试片名、场景或更短的对白。"),
-                    Some(Ok(items))=> html!{<div class="film-stack">{for items.iter().map(|hit|card(&hit.video,Some(hit)))}</div>},
+                    Some(Ok(items))=> html!{<div class="film-stack">{for items.iter().map(|hit|card(&hit.video,Some(hit),false))}</div>},
                 }}
             }
         </section>

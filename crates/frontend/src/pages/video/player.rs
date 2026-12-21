@@ -17,6 +17,11 @@ pub(crate) struct PlayerProps {
 
 #[function_component(VideoPlayer)]
 pub(crate) fn video_player(props: &PlayerProps) -> Html {
+    let wide = use_state(|| false);
+    let toggle_width = {
+        let wide = wide.clone();
+        Callback::from(move |_| wide.set(!*wide))
+    };
     let location = use_location();
     let start = location
         .and_then(|loc| loc.query::<TimeQuery>().ok())
@@ -28,12 +33,23 @@ pub(crate) fn video_player(props: &PlayerProps) -> Html {
             |id, signal| async move { api::detail(&id, Some(&signal)).await },
         );
     html! {
-        <section class="film-view">
-            <Link<Route> classes="film-back" to={Route::MediaVideo}>{"←　全部影片"}</Link<Route>>
+        <section class={classes!("film-view",(*wide).then_some("film-wide"))}>
+            <div class="film-toolbar">
+                <Link<Route> classes="film-back" to={Route::MediaVideo}>{"←　全部影片"}</Link<Route>>
+                if matches!(&detail, Some(Ok(_))) {
+                    <button type="button" class="film-width" aria-pressed={(*wide).to_string()} onclick={toggle_width}>
+                        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                            <rect x="2" y="5" width="20" height="14" rx="2"/>
+                            if *wide { <path d="M16 5v14"/> }
+                        </svg>
+                        {if *wide {"显示章节"} else {"宽屏观看"}}
+                    </button>
+                }
+            </div>
             {match detail {
                 None => notice("正在读取影片…"),
                 Some(Err(error))=>notice(&error),
-                Some(Ok(video)) => html!{ <Screen key={start.to_string()} {video} {start}/> },
+                Some(Ok(video)) => html!{ <Screen key={start.to_string()} {video} {start} wide={*wide}/> },
             }}
         </section>
     }
@@ -43,6 +59,7 @@ pub(crate) fn video_player(props: &PlayerProps) -> Html {
 struct ScreenProps {
     video: Video,
     start: u32,
+    wide: bool,
 }
 
 fn chapter_at(chapters: &[VideoChapter], time: u32) -> usize {
@@ -63,7 +80,7 @@ fn jump(player: &NodeRef, ms: u32) -> Callback<MouseEvent> {
     })
 }
 
-fn sheet_style(url: &str, index: usize, total: usize) -> String {
+pub(super) fn sheet_style(url: &str, index: usize, total: usize) -> String {
     let rows = total.div_ceil(4);
     let x = (index % 4) as f64 * 100.0 / 3.0;
     let y = (index / 4) as f64 * 100.0 / rows.saturating_sub(1).max(1) as f64;
@@ -100,13 +117,20 @@ fn screen(props: &ScreenProps) -> Html {
     });
     {
         let rail = rail.clone();
-        use_effect_with(*current, move |_| {
+        use_effect_with((*current, props.wide), move |_| {
             // Scroll inside the list only. Do not move the page during
             // playback.
             if let Some(list) = rail.cast::<HtmlElement>() {
                 if let Ok(Some(row)) = list.query_selector("[aria-current=true]") {
                     use wasm_bindgen::JsCast;
                     if let Some(row) = row.dyn_ref::<HtmlElement>() {
+                        let left = row.offset_left();
+                        let right = left + row.offset_width();
+                        if left < list.scroll_left()
+                            || right > list.scroll_left() + list.client_width()
+                        {
+                            list.set_scroll_left((left - list.client_width() / 3).max(0));
+                        }
                         let top = row.offset_top();
                         let bottom = top + row.offset_height();
                         if top < list.scroll_top()

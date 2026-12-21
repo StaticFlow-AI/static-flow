@@ -14,6 +14,7 @@ pub fn footer() -> Html {
         (header_text::NAV_TAGS, Route::Tags),
         (header_text::NAV_CATEGORIES, Route::Categories),
         (header_text::NAV_MUSIC, Route::MediaAudio),
+        (header_text::NAV_VIDEO, Route::MediaVideo),
         ("图库", Route::MediaImage),
     ];
 
