@@ -1,3 +1,5 @@
+pub(crate) mod video;
+
 use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     convert::Infallible,
@@ -4357,23 +4359,59 @@ pub async fn stream_song_audio(
         "flac" => "audio/flac",
         _ => "audio/mpeg",
     };
+    stream_media(file, &headers, content_type, None, None)
+}
+
+fn stream_media(
+    file: static_flow_store::BlobFile,
+    headers: &HeaderMap,
+    content_type: &str,
+    etag: Option<&str>,
+    attachment: Option<&str>,
+) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
     let total = file.size();
-    let requested = headers
-        .get(header::RANGE)
-        .and_then(|value| value.to_str().ok());
     let mut response = Response::builder()
         .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "public, max-age=86400");
-    let range = match requested.map(|value| parse_audio_range(value, total)) {
-        Some(AudioRange::Partial(range)) => {
+    if let Some(tag) = etag {
+        response = response.header(header::ETAG, tag);
+        if headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|h| {
+                h.split(',')
+                    .map(str::trim)
+                    .any(|s| s == "*" || s.trim_start_matches("W/") == tag)
+            })
+        {
+            return response
+                .status(StatusCode::NOT_MODIFIED)
+                .body(Body::empty())
+                .map_err(|e| internal_error("Failed to build response", e));
+        }
+    }
+    if let Some(name) = attachment {
+        response = response
+            .header(header::CONTENT_DISPOSITION, format!(r#"attachment; filename="{name}""#));
+    }
+    let requested = headers
+        .get(header::RANGE)
+        .filter(|_| {
+            headers
+                .get(header::IF_RANGE)
+                .is_none_or(|h| etag.is_some_and(|tag| h == tag))
+        })
+        .and_then(|value| value.to_str().ok());
+    let range = match requested.map(|value| parse_media_range(value, total)) {
+        Some(MediaRange::Partial(range)) => {
             response = response.status(StatusCode::PARTIAL_CONTENT).header(
                 header::CONTENT_RANGE,
                 format!("bytes {}-{}/{total}", range.start, range.end - 1),
             );
             range
         },
-        Some(AudioRange::Unsatisfiable) => {
+        Some(MediaRange::Unsatisfiable) => {
             return Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::ACCEPT_RANGES, "bytes")
@@ -4404,42 +4442,42 @@ pub async fn stream_song_audio(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum AudioRange {
+enum MediaRange {
     Full,
     Partial(std::ops::Range<u64>),
     Unsatisfiable,
 }
 
-fn parse_audio_range(value: &str, total: u64) -> AudioRange {
+fn parse_media_range(value: &str, total: u64) -> MediaRange {
     // Ignore malformed or multipart ranges. Only a valid but out-of-bounds
     // single range warrants a 416 response.
-    let Some((unit, spec)) = value.split_once('=') else { return AudioRange::Full };
+    let Some((unit, spec)) = value.split_once('=') else { return MediaRange::Full };
     if !unit.eq_ignore_ascii_case("bytes") || spec.contains(',') {
-        return AudioRange::Full;
+        return MediaRange::Full;
     }
-    let Some((start, end)) = spec.trim().split_once('-') else { return AudioRange::Full };
+    let Some((start, end)) = spec.trim().split_once('-') else { return MediaRange::Full };
     if start.is_empty() {
         return match end.parse::<u64>() {
-            Ok(0) => AudioRange::Unsatisfiable,
-            Ok(_) if total == 0 => AudioRange::Unsatisfiable,
-            Ok(len) => AudioRange::Partial(total.saturating_sub(len)..total),
-            Err(_) => AudioRange::Full,
+            Ok(0) => MediaRange::Unsatisfiable,
+            Ok(_) if total == 0 => MediaRange::Unsatisfiable,
+            Ok(len) => MediaRange::Partial(total.saturating_sub(len)..total),
+            Err(_) => MediaRange::Full,
         };
     }
-    let Ok(start) = start.parse::<u64>() else { return AudioRange::Full };
+    let Ok(start) = start.parse::<u64>() else { return MediaRange::Full };
     let end = if end.is_empty() {
         total
     } else {
-        let Ok(last) = end.parse::<u64>() else { return AudioRange::Full };
+        let Ok(last) = end.parse::<u64>() else { return MediaRange::Full };
         if last < start {
-            return AudioRange::Full;
+            return MediaRange::Full;
         }
         last.saturating_add(1).min(total)
     };
     if start >= total {
-        AudioRange::Unsatisfiable
+        MediaRange::Unsatisfiable
     } else {
-        AudioRange::Partial(start..end)
+        MediaRange::Partial(start..end)
     }
 }
 
@@ -5784,10 +5822,10 @@ mod tests {
     };
 
     #[test]
-    fn audio_ranges_are_half_open_and_bounded() {
+    fn media_ranges_are_half_open_and_bounded() {
         use super::{
-            parse_audio_range,
-            AudioRange::{Full, Partial, Unsatisfiable},
+            parse_media_range,
+            MediaRange::{Full, Partial, Unsatisfiable},
         };
         for (header, expected) in [
             ("bytes=0-0", Partial(0..1)),
@@ -5801,7 +5839,7 @@ mod tests {
             ("bytes=0-1,3-4", Full),
             ("bogus", Full),
         ] {
-            assert_eq!(parse_audio_range(header, 100), expected, "{header}");
+            assert_eq!(parse_media_range(header, 100), expected, "{header}");
         }
     }
 

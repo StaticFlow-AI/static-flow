@@ -47,6 +47,13 @@ sf-cli init --db-path ./data/lancedb
 - `article_views`、`api_behavior_events`、`article_requests*`、`interactive_*`、`llm_gateway_*` 属于运行时/专项流程表，不依赖 `sf-cli init` 预创建。
 - 这些表会在对应 backend/worker/interactive 流程首次写入时自动创建。
 
+首次执行 `sf-cli video --db-path "$CONTENT_DB" import` 会按需建立 `videos`、`video_assets` 和 `video_segments`。使用已有的主内容库路径。影片 ID 对应一个确定剪辑版本，重复导入会校验内容，冲突则报错。完整准备步骤见[视频制作与入库](../video/README.md)。
+
+```bash
+sf-cli video --db-path "$CONTENT_DB" verify --id three-days-of-happiness
+sf-cli video --db-path "$CONTENT_DB" search --query 青梅竹马 --mode hybrid
+```
+
 ### 1.3 一键全量测试（推荐）
 
 ```bash

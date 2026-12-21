@@ -24,6 +24,21 @@ pub async fn run(db_path: &Path) -> Result<()> {
     ensure_policy_indexes(&articles).await?;
     ensure_policy_indexes(&images).await?;
 
+    for &name in static_flow_store::video_store::VIDEO_TABLE_NAMES {
+        match db.open_table(name).execute().await {
+            Ok(table) => {
+                if name == "video_assets" {
+                    storage::require_managed_blob(&table, "bytes").await?;
+                }
+                ensure_policy_indexes(&table).await?;
+            },
+            Err(lancedb::Error::TableNotFound {
+                ..
+            }) => {},
+            Err(e) => return Err(e).with_context(|| format!("open video table {name}")),
+        }
+    }
+
     let music_path = db_path.parent().unwrap_or(db_path).join("lancedb-music");
     if music_path.try_exists()? {
         let music = connect_db(&music_path).await?;

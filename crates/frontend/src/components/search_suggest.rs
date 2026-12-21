@@ -1,4 +1,4 @@
-//! Header search input with a debounced article-suggestion dropdown.
+//! Header search input with debounced article or video-scene suggestions.
 //!
 //! Controlled by the parent (`value` / `on_change`), so the header's search
 //! and clear buttons keep working off the same state. The component owns the
@@ -19,7 +19,57 @@ use web_sys::{HtmlInputElement, KeyboardEvent, Node};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use crate::{api, api::SearchResult, i18n::current::common as common_text, router::Route};
+use crate::{
+    api,
+    i18n::current::common as common_text,
+    pages::video::{time, TimeQuery},
+    router::Route,
+};
+
+struct Suggestion {
+    title: String,
+    category: String,
+    route: Route,
+    seek: Option<TimeQuery>,
+}
+
+async fn suggest(query: &str, video: bool) -> Vec<Suggestion> {
+    if video {
+        return api::video::search(
+            query,
+            static_flow_shared::video::VideoSearchMode::Keyword,
+            SUGGEST_LIMIT,
+            None,
+        )
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|hit| Suggestion {
+            title: hit.chapter.map_or(hit.video.title, |chapter| chapter.title),
+            category: time(hit.at_ms),
+            route: Route::VideoPlayer {
+                id: hit.video.id,
+            },
+            seek: Some(TimeQuery {
+                t: f64::from(hit.at_ms) / 1000.0,
+            }),
+        })
+        .collect();
+    }
+    api::search_articles(query, Some(SUGGEST_LIMIT))
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|article| Suggestion {
+            title: article.title,
+            category: article.category,
+            route: Route::ArticleDetail {
+                id: article.id,
+            },
+            seek: None,
+        })
+        .collect()
+}
 
 /// Debounce window before firing the suggestion query.
 const SUGGEST_DEBOUNCE_MS: u32 = 300;
@@ -39,6 +89,9 @@ pub struct SearchSuggestProps {
     pub on_change: Callback<String>,
     /// Invoked with the trimmed query when the user submits free text.
     pub on_submit: Callback<String>,
+    /// Offer timestamped scenes when the header is in the video section.
+    #[prop_or_default]
+    pub video: bool,
     /// Extra classes merged onto the input element.
     #[prop_or_default]
     pub input_class: Classes,
@@ -48,7 +101,7 @@ pub struct SearchSuggestProps {
 #[function_component(SearchSuggest)]
 pub fn search_suggest(props: &SearchSuggestProps) -> Html {
     let container_ref = use_node_ref();
-    let suggestions = use_state(Vec::<SearchResult>::new);
+    let suggestions = use_state(Vec::<Suggestion>::new);
     let open = use_state(|| false);
     let loading = use_state(|| false);
     let highlighted = use_state(|| None::<usize>);
@@ -64,7 +117,8 @@ pub fn search_suggest(props: &SearchSuggestProps) -> Html {
         let highlighted = highlighted.clone();
         let debounce = debounce.clone();
         let request_seq = request_seq.clone();
-        use_effect_with(props.value.clone(), move |value| {
+        use_effect_with((props.value.clone(), props.video), move |(value, video)| {
+            let video = *video;
             let query = value.trim().to_string();
             debounce.borrow_mut().take();
             // Bump the sequence on every keystroke so any in-flight response
@@ -90,9 +144,7 @@ pub fn search_suggest(props: &SearchSuggestProps) -> Html {
                 let request_seq = request_seq.clone();
                 let timeout = Timeout::new(SUGGEST_DEBOUNCE_MS, move || {
                     wasm_bindgen_futures::spawn_local(async move {
-                        let results = api::search_articles(&query, Some(SUGGEST_LIMIT))
-                            .await
-                            .unwrap_or_default();
+                        let results = suggest(&query,video).await;
                         if *request_seq.borrow() != request_id {
                             return;
                         }
@@ -133,9 +185,11 @@ pub fn search_suggest(props: &SearchSuggestProps) -> Html {
         Callback::from(move |index: usize| {
             if let (Some(navigator), Some(result)) = (navigator.clone(), suggestions.get(index)) {
                 open.set(false);
-                navigator.push(&Route::ArticleDetail {
-                    id: result.id.clone(),
-                });
+                if let Some(query)=&result.seek {
+                    let _=navigator.push_with_query(&result.route,query);
+                } else {
+                    navigator.push(&result.route);
+                }
             }
         })
     };
@@ -231,7 +285,7 @@ pub fn search_suggest(props: &SearchSuggestProps) -> Html {
                     } else if !has_results {
                         <div class={classes!("search-suggest-empty")}>
                             <i class={classes!("fas", "fa-magnifying-glass")} aria-hidden="true" />
-                            <span>{ common_text::SEARCH_SUGGEST_EMPTY }</span>
+                            <span>{ if props.video {"未匹配到原句，按回车进行混合检索"} else {common_text::SEARCH_SUGGEST_EMPTY} }</span>
                         </div>
                     } else {
                         <ul
@@ -262,7 +316,7 @@ pub fn search_suggest(props: &SearchSuggestProps) -> Html {
                                         {onmouseenter}
                                         {onclick}
                                     >
-                                        <i class={classes!("fas", "fa-file-lines", "search-suggest-icon")} aria-hidden="true" />
+                                        <i class={classes!("fas", if props.video {"fa-film"}else{"fa-file-lines"}, "search-suggest-icon")} aria-hidden="true" />
                                         <span class={classes!("search-suggest-title")}>
                                             { &result.title }
                                         </span>

@@ -150,6 +150,9 @@ def added_members(base, head):
 
 
 def owning_crate(f, dir2name):
+    # Reviewed journals and their edit lists are compiled into the Yew app.
+    if f.startswith("video/works/") and f.endswith(("/production.html", "/cuts.csv")):
+        return dir2name.get("crates/frontend")
     best = None
     for d in dir2name:
         if f == d or f.startswith(d + "/"):
@@ -389,6 +392,9 @@ def self_test():
     for file in ["README.md", "docs/RUST.md", "deps/llm-access", "tools/ncmdump-rs", "patches/object_store"]:
         assert not is_cross_cutting(file) and owning_crate(file, dirs) is None
     assert owning_crate("crates/frontend/src/app.rs", dirs) == FRONTEND
+    assert owning_crate("video/works/demo/production.html", dirs) == FRONTEND
+    assert owning_crate("video/works/demo/cuts.csv", dirs) == FRONTEND
+    assert owning_crate("video/works/demo/README.md", dirs) is None
     consumers = dependents_closure({STORAGE}, graph)
     assert {"static-flow-store", "sf-cli", "static-flow-backend"} <= consumers
     assert FRONTEND not in consumers

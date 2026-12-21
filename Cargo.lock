@@ -7903,6 +7903,7 @@ dependencies = [
  "static-flow-lance",
  "static-flow-music-store",
  "static-flow-table-maintenance",
+ "static-flow-video-store",
  "static-flow-workflow-store",
 ]
 
@@ -7933,6 +7934,22 @@ dependencies = [
  "fs2",
  "futures",
  "static-flow-lance",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "static-flow-video-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures",
+ "serde_json",
+ "sha2 0.10.9",
+ "static-flow-embedding",
+ "static-flow-lance",
+ "static-flow-shared",
  "tempfile",
  "tokio",
 ]

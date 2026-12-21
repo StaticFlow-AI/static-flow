@@ -154,6 +154,14 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/images", get(handlers::list_images))
         .route("/api/image-search", get(handlers::search_images))
         .route("/api/image-search-text", get(handlers::search_images_by_text))
+        // Published video metadata, scene search, and seekable media.
+        .route("/api/videos", get(handlers::video::list))
+        .route("/api/videos/search", get(handlers::video::search))
+        .route("/api/videos/:id", get(handlers::video::detail))
+        .route("/api/videos/:id/poster", get(handlers::video::poster))
+        .route("/api/videos/:id/storyboard", get(handlers::video::storyboard))
+        .route("/api/videos/:id/stream", get(handlers::video::stream))
+        .route("/api/videos/:id/archive", get(handlers::video::archive))
         // Music API (read-only)
         .route("/api/music", get(handlers::list_songs))
         .route(

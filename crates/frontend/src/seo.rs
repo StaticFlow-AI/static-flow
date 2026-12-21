@@ -334,6 +334,8 @@ fn route_path_for(route: &Route) -> String {
         Route::AdminLocalMediaPlayer => config::route_path("/admin/local-media/player"),
         Route::NotFound => config::route_path("/404"),
         Route::MediaVideo => config::route_path("/media/video"),
+        Route::VideoJournal {id} => config::route_path(&format!("/media/video/{}/production", urlencoding::encode(id))),
+        Route::VideoPlayer {id} => config::route_path(&format!("/media/video/{}",urlencoding::encode(id))),
         Route::MediaAudio => config::route_path("/media/audio"),
         Route::MediaImage => config::route_path("/media/image"),
         Route::MusicPlayer {
@@ -612,8 +614,19 @@ pub fn apply_route_seo(route: Option<&Route>) {
             );
             apply_default_hreflang(&canonical_url);
         },
-        Route::MediaVideo
-        | Route::MediaAudio
+        Route::MediaVideo | Route::VideoPlayer {..} | Route::VideoJournal {..} => {
+            apply_common_seo(
+                "视频 · StaticFlow",
+                "浏览影片，按剧情、场景和中日对白定位片段。",
+                &canonical_url,
+                "website",
+                "index,follow",
+                "zh-CN",
+                &og_image,
+            );
+            apply_default_hreflang(&canonical_url);
+        },
+        Route::MediaAudio
         | Route::MusicPlayer {
             ..
         } => {
@@ -730,6 +743,40 @@ fn article_description(article: &Article, preferred_lang: &str) -> String {
     } else {
         normalize_meta_text(&best_line, 180)
     }
+}
+
+pub(crate) fn apply_video_journal_seo(info: &static_flow_shared::video::VideoInfo) {
+    let canonical = absolute_url(&config::route_path(&format!(
+        "/media/video/{}/production",
+        urlencoding::encode(&info.id)
+    )));
+    let poster = absolute_url(&crate::api::video::url(&info.id, "poster"));
+    apply_common_seo(
+        &format!("{} · 制作实录 · StaticFlow", info.title),
+        "沿着影片时间线回看分镜、角色、模型、音乐与字幕的取舍。",
+        &canonical,
+        "article",
+        "index,follow",
+        "zh-CN",
+        &poster,
+    );
+}
+
+pub(crate) fn apply_video_seo(info: &static_flow_shared::video::VideoInfo) {
+    let canonical = absolute_url(&config::route_path(&format!(
+        "/media/video/{}",
+        urlencoding::encode(&info.id)
+    )));
+    let poster = absolute_url(&crate::api::video::url(&info.id, "poster"));
+    apply_common_seo(
+        &format!("{} · StaticFlow", info.title),
+        &info.synopsis,
+        &canonical,
+        "video.other",
+        "index,follow",
+        "zh-CN",
+        &poster,
+    );
 }
 
 pub fn apply_article_seo(article: &Article, article_id: &str, preferred_lang: &str) {

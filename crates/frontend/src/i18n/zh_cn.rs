@@ -66,6 +66,7 @@ pub mod header {
     pub const NAV_POSTS: &str = "文章";
     pub const NAV_TAGS: &str = "标签";
     pub const NAV_CATEGORIES: &str = "分类";
+    pub const NAV_VIDEO: &str = "视频";
     pub const NAV_MUSIC: &str = "音乐";
     pub const NAV_LLM: &str = "LLM";
     pub const NAV_MAIN_ARIA: &str = "主导航";
@@ -173,6 +174,7 @@ pub mod search {
     pub const MODE_SEMANTIC: &str = "Semantic";
     pub const MODE_IMAGE: &str = "Image";
     pub const MODE_MUSIC: &str = "Music";
+    pub const MODE_VIDEO: &str = "Video";
     pub const MUSIC_SEARCHING: &str = "正在搜索音乐...";
     pub const MUSIC_MISS_TEMPLATE: &str = "未找到与「{}」相关的音乐";
     pub const MUSIC_FOUND_TEMPLATE: &str = "找到 {} 首相关音乐";
@@ -419,20 +421,6 @@ pub mod not_found_page {
     pub const BTN_ARCHIVE: &str = "文章归档";
 }
 
-
-pub mod coming_soon_page {
-    pub const TERMINAL_TITLE_TEMPLATE: &str = "{}.sh";
-    pub const CMD_INIT_TEMPLATE: &str = "./scripts/init-{}.sh --status";
-    pub const STATUS_LABEL: &str = "STATUS: ";
-    pub const STATUS_COMING_SOON: &str = "COMING SOON";
-    pub const DESC_VIDEO: &str =
-        "视频中心正在开发中，即将支持在线播放与语义搜索，快速定位你想看的内容。";
-    pub const DESC_AUDIO: &str = "音频中心正在开发中，即将支持播客/音乐在线播放与智能检索。";
-    pub const DESC_DEFAULT: &str = "该功能模块正在开发中，敬请期待。";
-    pub const CMD_AVAILABLE_ROUTES: &str = "ls -l ./available_routes/";
-    pub const BTN_HOME: &str = "返回首页";
-    pub const BTN_IMAGE_LIBRARY: &str = "图片库";
-}
 
 pub mod image_library_page {
     pub const TITLE: &str = "图片库";

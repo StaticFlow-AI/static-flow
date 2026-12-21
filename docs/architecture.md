@@ -26,6 +26,7 @@ store/                   Compatibility exports for the domain stores
 content-store/           Articles, indexing, links and images
 interactive-store/       Interactive pages
 music-store/             Music catalogue and audio
+video-store/             Video releases, managed editions and chapter search
 workflow-store/          Requests, comments, tasks and related state
 gateway-archive/         Historical gateway tables and archive maintenance
 table-maintenance/       Shared table inspection and optimization
@@ -36,6 +37,7 @@ media-service/           Local streaming and processing
 media-types/             Media contract types
 
 # Non-crate directories
+video/               Reusable production scripts, cut lists and per-film retrospectives
 skills/              Agent skill definitions (symlinked by .agents/skills & .claude/skills)
 scripts/             Shell/Python scripts — launchers, workers, cloud releases, CI affected-set, e2e tests
 docs/                Technical documentation, deep-dives, ops & monitor runbooks

@@ -305,6 +305,20 @@ pub enum Route {
     MediaVideo,
 
     #[cfg(not(feature = "mock"))]
+    #[at("/media/video/:id/production")]
+    VideoJournal { id: String },
+    #[cfg(feature = "mock")]
+    #[at("/static_flow/media/video/:id/production")]
+    VideoJournal { id: String },
+
+    #[cfg(not(feature = "mock"))]
+    #[at("/media/video/:id")]
+    VideoPlayer { id: String },
+    #[cfg(feature = "mock")]
+    #[at("/static_flow/media/video/:id")]
+    VideoPlayer { id: String },
+
+    #[cfg(not(feature = "mock"))]
     #[at("/media/audio")]
     MediaAudio,
     #[cfg(feature = "mock")]
@@ -427,7 +441,9 @@ fn switch(route: Route) -> Html {
         Route::AdminLocalMediaPlayer => {
             html! { <pages::admin_local_media_player::AdminLocalMediaPlayerPage /> }
         },
-        Route::MediaVideo => html! { <pages::coming_soon::ComingSoonPage feature={"video"} /> },
+        Route::MediaVideo => html! { <pages::video::VideoLibrary /> },
+        Route::VideoJournal {id} => html! { <pages::video::VideoJournal key={id.clone()} id={id.clone()} /> },
+        Route::VideoPlayer {id} => html! { <pages::video::VideoPlayer key={id.clone()} id={id.clone()} /> },
         Route::MediaAudio => html! { <pages::music_library::MusicLibraryPage /> },
         Route::MediaImage => html! { <pages::image_library::ImageLibraryPage /> },
         Route::MusicPlayer {

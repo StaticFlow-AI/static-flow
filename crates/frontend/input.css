@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./video.css";
+@import "./journal.css";
 
 /* Drive Tailwind's `dark:` variant from the app's own theme switch
    (`<html data-theme="dark">`) instead of the default

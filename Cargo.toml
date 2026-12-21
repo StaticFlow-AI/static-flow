@@ -6,6 +6,7 @@ members = [
     "crates/lance-storage",
     "crates/content-store",
     "crates/music-store",
+    "crates/video-store",
     "crates/interactive-store",
     "crates/gateway-archive",
     "crates/import",

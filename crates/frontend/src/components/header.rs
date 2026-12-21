@@ -38,7 +38,7 @@ fn is_nav_active(current: Option<&Route>, target: &Route) -> bool {
             matches!(current, Route::Categories | Route::CategoryDetail { .. })
         },
         Route::MediaAudio => matches!(current, Route::MediaAudio | Route::MusicPlayer { .. }),
-        Route::MediaImage => matches!(current, Route::MediaImage | Route::MediaVideo),
+        Route::MediaVideo => matches!(current, Route::MediaVideo | Route::VideoPlayer { .. } | Route::VideoJournal { .. }),
         _ => current == target,
     }
 }
@@ -359,11 +359,11 @@ pub fn header() -> Html {
         })
     };
 
-    // Desktop center: strictly 5 content links (文章 · 最新 · 音乐 · 图库 · 标签)
     let desktop_nav_items = [
         (t::NAV_POSTS, Route::Posts),
         (t::NAV_LATEST, Route::LatestArticles),
         (t::NAV_MUSIC, Route::MediaAudio),
+        (t::NAV_VIDEO, Route::MediaVideo),
         (NAV_GALLERY, Route::MediaImage),
         (t::NAV_TAGS, Route::Tags),
     ];
@@ -372,6 +372,7 @@ pub fn header() -> Html {
         (t::NAV_POSTS, Route::Posts),
         (t::NAV_LATEST, Route::LatestArticles),
         (t::NAV_MUSIC, Route::MediaAudio),
+        (t::NAV_VIDEO, Route::MediaVideo),
         (NAV_GALLERY, Route::MediaImage),
         (t::NAV_TAGS, Route::Tags),
         (t::NAV_CATEGORIES, Route::Categories),
@@ -401,6 +402,16 @@ pub fn header() -> Html {
     // an expanded header box (plus its suggestion popover) would duplicate it
     // and occlude the result tabs, so the header stays a quiet icon there.
     let on_search_route = matches!(route.as_ref(), Some(Route::Search));
+    let video_search = matches!(
+        route.as_ref(),
+        Some(Route::MediaVideo | Route::VideoPlayer { .. } | Route::VideoJournal { .. })
+    ) || (on_search_route
+        && location
+            .as_ref()
+            .and_then(|loc| loc.query::<HeaderSearchQuery>().ok())
+            .and_then(|q| q.mode)
+            .as_deref()
+            == Some("video"));
     let show_desktop_search_box =
         !on_search_route && (*search_expanded || !search_query.is_empty());
 
@@ -503,6 +514,7 @@ pub fn header() -> Html {
                                         <i class="fas fa-search text-xs" aria-hidden="true"></i>
                                     </button>
                                     <SearchSuggest
+                                        video={video_search}
                                         value={(*search_query).clone()}
                                         on_change={{
                                             let search_query = search_query.clone();
@@ -677,6 +689,7 @@ pub fn header() -> Html {
                 <div class={classes!("flex", "flex-1", "flex-col", "px-6", "sm:px-8")}>
                     <div class={classes!("mobile-search-suggest", "mt-5", "flex", "gap-2", "items-center")}>
                         <SearchSuggest
+                            video={video_search}
                             value={(*search_query).clone()}
                             on_change={{
                                 let search_query = search_query.clone();
@@ -795,11 +808,15 @@ fn build_search_url(
     let is_music_context =
         matches!(route, Some(Route::MediaAudio) | Some(Route::MusicPlayer { .. }));
     let is_image_context = matches!(route, Some(Route::MediaImage));
+    let is_video_context = matches!(
+        route,
+        Some(Route::MediaVideo | Route::VideoPlayer { .. } | Route::VideoJournal { .. })
+    );
 
     if matches!(route, Some(Route::Search)) {
         if let Some(current) = location.and_then(|loc| loc.query::<HeaderSearchQuery>().ok()) {
             if let Some(mode) = current.mode.filter(|value| {
-                matches!(value.as_str(), "keyword" | "semantic" | "image" | "music")
+                matches!(value.as_str(), "keyword" | "semantic" | "image" | "music" | "video")
             }) {
                 if mode != "keyword" {
                     params.push(format!("mode={}", urlencoding::encode(&mode)));
@@ -836,10 +853,48 @@ fn build_search_url(
                 }
             }
         }
+    } else if is_video_context {
+        params.push("mode=video".to_string());
     } else if is_music_context {
         params.push("mode=music".to_string());
     } else if is_image_context {
         params.push("mode=image".to_string());
     }
     crate::config::route_path(&format!("/search?{}", params.join("&")))
+}
+
+#[cfg(test)]
+mod video_navigation_tests {
+    use yew_router::Routable;
+
+    use super::{build_search_url, is_nav_active, Route};
+    use crate::config::route_path;
+
+    #[test]
+    fn video_routes_have_their_own_navigation_and_search_context() {
+        let id = "a-film".to_string();
+        for (path, page) in [
+            ("/media/video", Route::MediaVideo),
+            ("/media/video/a-film", Route::VideoPlayer {
+                id: id.clone(),
+            }),
+            ("/media/video/a-film/production", Route::VideoJournal {
+                id,
+            }),
+        ] {
+            let url = route_path(path);
+            assert_eq!(Route::recognize(&url), Some(page.clone()));
+            assert_eq!(page.to_path(), url);
+            assert!(is_nav_active(Some(&page), &Route::MediaVideo));
+            assert!(!is_nav_active(Some(&page), &Route::MediaImage));
+            assert_eq!(
+                build_search_url(Some(page), None, "test"),
+                route_path("/search?q=test&mode=video")
+            );
+        }
+        assert_eq!(
+            build_search_url(Some(Route::MediaImage), None, "test"),
+            route_path("/search?q=test&mode=image")
+        );
+    }
 }

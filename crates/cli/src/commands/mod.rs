@@ -7,6 +7,7 @@ pub mod init;
 pub mod interactive;
 pub mod rebuild_songs;
 pub mod sync_notes;
+mod video;
 pub mod write_article;
 pub mod write_images;
 pub mod write_music;
@@ -17,6 +18,7 @@ use crate::cli::{Cli, Commands, DbCommands, InteractiveCommands};
 
 pub async fn run(cli: Cli) -> Result<()> {
     match cli.command {
+        Commands::Video { db_path, command } => video::run(&db_path,command).await,
         Commands::Init {
             db_path,
         } => init::run(&db_path).await,

@@ -26,7 +26,7 @@ web-sys = { workspace = true, features = [
   "HtmlImageElement", "NodeList", "ScrollToOptions", "ScrollBehavior",
   "HtmlElement", "HtmlSelectElement", "CssStyleDeclaration", "TouchEvent", "TouchList", "Touch", "History",
   "DomTokenList", "DomRect", "Navigator", "HtmlTextAreaElement", "Selection", "Range", "Node", "HtmlButtonElement",
-  "Event", "MessageEvent", "EventSource", "HtmlAudioElement", "MediaError", "HtmlInputElement",
+  "Event", "MessageEvent", "EventSource", "HtmlAudioElement", "HtmlVideoElement", "MediaError", "HtmlInputElement",
   "ClipboardEvent", "DataTransfer", "AbortController", "AbortSignal",
   "TimeRanges", "File", "Blob", "FileList", "FormData",
   "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit"

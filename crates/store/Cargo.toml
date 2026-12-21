@@ -16,5 +16,6 @@ static-flow-gateway-archive = { path = "../gateway-archive" }
 static-flow-interactive-store = { path = "../interactive-store" }
 static-flow-lance = { workspace = true }
 static-flow-music-store = { path = "../music-store" }
+static-flow-video-store = { path = "../video-store" }
 static-flow-table-maintenance = { path = "../table-maintenance" }
 static-flow-workflow-store = { path = "../workflow-store" }

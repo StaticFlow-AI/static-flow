@@ -547,7 +547,64 @@ pub async fn seo_spa_shell(
         .unwrap_or("/");
     let template = state.load_index_html_template().await;
     let html = inject_spa_route_seo(&template, path_and_query);
+    if let Some(id) = uri.path().strip_prefix("/media/video/") {
+        use static_flow_store::video_store::{valid_id, VideoStore};
+        let record = id.strip_suffix("/production");
+        let id = record.unwrap_or(id);
+        if !valid_id(id) {
+            return (StatusCode::NOT_FOUND, Html(html)).into_response();
+        }
+        return match VideoStore::new(state.store.connection()).get(id).await {
+            Ok(Some(video)) => {
+                let base = site_base_url();
+                let poster = format!("{}/api/videos/{id}/poster", base.trim_end_matches('/'));
+                let mut card = if record.is_some() {
+                    video_card(
+                        &html,
+                        &format!("{} · 制作实录", video.info.title),
+                        "沿着影片时间线回看分镜、角色、模型、音乐与字幕的取舍。",
+                        Some(&poster),
+                    )
+                } else {
+                    video_card(&html, &video.info.title, &video.info.synopsis, Some(&poster))
+                };
+                if record.is_some() {
+                    card = replace_meta_content(&card, "property", "og:type", "article");
+                }
+                Html(card).into_response()
+            },
+            Ok(None) => (StatusCode::NOT_FOUND, Html(html)).into_response(),
+            Err(err) => {
+                tracing::error!("Failed to load video card: {err}");
+                (StatusCode::SERVICE_UNAVAILABLE, Html(html)).into_response()
+            },
+        };
+    }
+    if uri.path() == "/media/video" {
+        return Html(video_card(&html, "视频", "浏览影片，按剧情、场景和中日对白定位片段。", None))
+            .into_response();
+    }
     Html(html).into_response()
+}
+
+fn video_card(shell: &str, title: &str, description: &str, poster: Option<&str>) -> String {
+    let title = format!("{title} · StaticFlow");
+    let mut html = replace_title(shell, &title);
+    html = replace_meta_content(&html, "name", "description", description);
+    html = replace_meta_content(
+        &html,
+        "property",
+        "og:type",
+        if poster.is_some() { "video.other" } else { "website" },
+    );
+    for (attr, prefix) in [("property", "og"), ("name", "twitter")] {
+        html = replace_meta_content(&html, attr, &format!("{prefix}:title"), &title);
+        html = replace_meta_content(&html, attr, &format!("{prefix}:description"), description);
+        if let Some(url) = poster {
+            html = replace_meta_content(&html, attr, &format!("{prefix}:image"), url);
+        }
+    }
+    html
 }
 
 /// Render a SPA shell HTML and rewrite canonical/og:url to match the current
@@ -588,6 +645,21 @@ mod tests {
         Router,
     };
     use tower::Service;
+
+    #[test]
+    fn video_links_keep_the_release_url_and_escape_share_text() {
+        let html = super::inject_spa_route_seo(
+            r#"<title>old</title><meta property="og:url" content="old"><meta property="og:image" content="old"><meta name="twitter:description" content="old">"#,
+            "/media/video/one?t=13.1",
+        );
+        let html =
+            super::video_card(&html, "a < b", r#"two "quotes""#, Some("/api/videos/one/poster"));
+        assert!(html.contains("a &lt; b"));
+        assert!(html.contains("two &quot;quotes&quot;"));
+        assert!(html.contains("/api/videos/one/poster"));
+        assert!(html.contains("/media/video/one"));
+        assert!(!html.contains("?t="));
+    }
 
     #[tokio::test]
     async fn legacy_article_route_redirects_to_canonical_route() {

@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 /// Shared task lifecycle status for wish / request / comment workflows.
 pub mod task_status;
+/// Video catalog, dialogue and scene search.
+pub mod video;
 
 /// Bilingual text payload used for localized summaries and similar fields.
 #[allow(

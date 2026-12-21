@@ -120,7 +120,7 @@ pub fn search_page() -> Html {
         .and_then(|q| q.mode.clone())
         .unwrap_or_else(|| "keyword".to_string())
         .to_lowercase();
-    let mode = if matches!(mode.as_str(), "semantic" | "image" | "music") {
+    let mode = if matches!(mode.as_str(), "semantic" | "image" | "music" | "video") {
         mode
     } else {
         "keyword".to_string()
@@ -477,7 +477,7 @@ pub fn search_page() -> Html {
                     *gen_ref
                 };
 
-                if mode == "image" || mode == "music" || kw.trim().is_empty() {
+                if mode == "image" || mode == "music" || mode == "video" || kw.trim().is_empty() {
                     loading.set(false);
                     results.set(vec![]);
                 } else {
@@ -1140,6 +1140,7 @@ pub fn search_page() -> Html {
                     None,
                     None,
                 ),
+                "video" => super::video::search_href(trimmed),
                 "music" => build_search_href(
                     Some("music"),
                     trimmed,
@@ -1669,7 +1670,9 @@ pub fn search_page() -> Html {
                         </div>
 
                         <span class="font-mono text-xs uppercase tracking-[0.08em] tabular-nums text-[var(--faint)]">
-                            if mode == "music" {
+                            if mode == "video" {
+                                { "VIDEO" }
+                            } else if mode == "music" {
                                 if *music_loading {
                                     { t::STATUS_SCANNING }
                                 } else if !keyword.is_empty() {
@@ -1767,11 +1770,16 @@ pub fn search_page() -> Html {
                         <a href={music_href} class={tab_link_class(mode == "music")}>
                             { t::MODE_MUSIC }
                         </a>
+                        <a href={super::video::search_href(&keyword)} class={tab_link_class(mode == "video")}>
+                            { t::MODE_VIDEO }
+                        </a>
                     </nav>
 
                     // Editorial status summary line
                     <p class="mt-4 text-sm text-[var(--muted)] leading-[1.6]">
-                        if mode == "music" && !keyword.is_empty() {
+                        if mode == "video" {
+                            { "按片名、剧情或中日对白查找，点击结果可跳到对应片段。" }
+                        } else if mode == "music" && !keyword.is_empty() {
                             if *music_loading {
                                 <span class="text-[var(--muted)]">
                                     <i class="fas fa-spinner fa-spin mr-2 text-[var(--primary)]" aria-hidden="true"></i>
@@ -1849,7 +1857,7 @@ pub fn search_page() -> Html {
                             </div>
                         }
 
-                        if mode != "image" && mode != "music" && !keyword.is_empty() {
+                        if mode != "image" && mode != "music" && mode != "video" && !keyword.is_empty() {
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--faint)] mr-1">
                                     { t::RESULT_SCOPE }
@@ -2001,7 +2009,9 @@ pub fn search_page() -> Html {
 
                 // Search Results
                 <div class="search-results mt-4">
-                    if mode == "image" {
+                    if mode == "video" {
+                        <super::video::VideoResults query={keyword.clone()} />
+                    } else if mode == "image" {
                         <div class="flex flex-col gap-6">
                             if !keyword.is_empty() {
                                 <div class="border-b border-[var(--border)] pb-2">

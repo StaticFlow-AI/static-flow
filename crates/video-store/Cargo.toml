@@ -1,0 +1,23 @@
+[package]
+name = "static-flow-video-store"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "StaticFlow video catalog, managed editions and scene search"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+static-flow-embedding = { path = "../embedding" }
+static-flow-lance = { workspace = true }
+static-flow-shared = { path = "../shared" }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

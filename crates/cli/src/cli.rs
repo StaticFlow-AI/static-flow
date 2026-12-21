@@ -278,6 +278,14 @@ pub enum Commands {
         #[command(subcommand)]
         command: InteractiveCommands,
     },
+    /// Manage locally produced videos in the content database.
+    Video {
+        /// Existing content LanceDB directory, resolved once per invocation.
+        #[arg(long)]
+        db_path: PathBuf,
+        #[command(subcommand)]
+        command: VideoCommands,
+    },
     /// Database-style management commands for LanceDB tables.
     Db {
         /// LanceDB directory path.
@@ -757,4 +765,50 @@ pub enum DbCommands {
         #[arg(long)]
         limit: Option<usize>,
     },
+}
+
+#[derive(Subcommand)]
+pub enum VideoCommands {
+    /// Store and verify the release. Existing video IDs cannot be overwritten.
+    Import {
+        /// UTF-8 JSON release manifest.
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Web MP4.
+        #[arg(long)]
+        file: PathBuf,
+        /// Optional MOV download.
+        #[arg(long)]
+        archive: Option<PathBuf>,
+        /// JPEG poster.
+        #[arg(long)]
+        poster: PathBuf,
+        /// Four-column JPEG of scene thumbnails.
+        #[arg(long)]
+        storyboard: PathBuf,
+    },
+    /// Verify complete media hashes and read back the release manifest.
+    Verify {
+        #[arg(long)]
+        id: String,
+    },
+    /// Locate titles and dialogue using the web player's search implementation.
+    Search {
+        #[arg(long)]
+        query: String,
+        #[arg(long,default_value="hybrid",value_parser=parse_video_mode)]
+        mode: static_flow_shared::video::VideoSearchMode,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+}
+
+fn parse_video_mode(value: &str) -> Result<static_flow_shared::video::VideoSearchMode, String> {
+    use static_flow_shared::video::VideoSearchMode;
+    match value {
+        "keyword" => Ok(VideoSearchMode::Keyword),
+        "semantic" => Ok(VideoSearchMode::Semantic),
+        "hybrid" => Ok(VideoSearchMode::Hybrid),
+        _ => Err("expected hybrid, keyword or semantic".to_owned()),
+    }
 }

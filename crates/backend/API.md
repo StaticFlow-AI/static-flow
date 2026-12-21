@@ -665,6 +665,24 @@ curl “http://localhost:3000/api/music/song-001/related”
 curl -X POST “http://localhost:3000/api/music/song-001/play”
 ```
 
+### 视频与章节检索
+
+数据位于主内容库。浏览页面使用 `/media/video`，播放器使用 `/media/video/:id?t=204.542`，其中 `t` 是从影片第一帧开始的秒数。接口里的时间以毫秒计。已登记的作品在 `/media/video/:id/production` 提供 HTML 制作实录，与播放器共用时间轴、海报和分段播放地址。
+
+| GET 路径 | 返回内容 |
+| --- | --- |
+| `/api/videos?offset=0&limit=12` | 按日期倒序的 `items` 和作品总数 `total`。同日按 ID 升序。单页最多 50 部。 |
+| `/api/videos/:id` | 影片 `info`、按时间排序的 `chapters`、各章的 `lines` 及中日字幕。 |
+| `/api/videos/search?q=青梅竹马&mode=hybrid&limit=12` | 每部作品最佳命中的 `video`、`chapter` 和 `at_ms`。整部命中时章节为空，时间为零。 |
+| `/api/videos/:id/poster` | JPEG 横版海报。 |
+| `/api/videos/:id/storyboard` | 四列 JPEG 分镜表，从左到右按章节排列。 |
+| `/api/videos/:id/stream` | H.264 与 AAC 的 MP4，供浏览器播放。 |
+| `/api/videos/:id/archive` | 可选 MOV 附件。没有归档版时返回 404。 |
+
+检索接受 1 到 128 个字符。`keyword` 使用全文检索，`semantic` 使用本地中文向量，默认 `hybrid` 合并两路排序并优先显示原文匹配。日语台词可用原句检索。
+
+两条视频流均支持 HEAD、单段 Range 和基于文件 SHA-256 的 ETag。有效区间返回 206，越界返回 416 和 `Content-Range`。过期的 `If-Range`、无效的区间语法或多段请求返回完整响应。导入和读回命令见[视频目录](../../video/README.md)。
+
 ### 13) 音乐心愿 API
 
 > 对应 `routes.rs:132-158`

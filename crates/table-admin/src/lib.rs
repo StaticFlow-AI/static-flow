@@ -1899,6 +1899,16 @@ fn table_policy(table_name: &str) -> Option<TablePolicy> {
             vector_indexes: &[],
             fts_indexes: &[],
         }),
+        "videos" | "video_assets" => Some(TablePolicy {
+            scalar_indexes: &["id"],
+            vector_indexes: &[],
+            fts_indexes: &[],
+        }),
+        "video_segments" => Some(TablePolicy {
+            scalar_indexes: &["video_id"],
+            vector_indexes: &["vector_zh"],
+            fts_indexes: &["searchable_text"],
+        }),
         "interactive_assets" => Some(TablePolicy {
             scalar_indexes: &["id", "page_id", "logical_path"],
             vector_indexes: &[],
@@ -1987,6 +1997,9 @@ fn all_policy_table_names() -> Vec<&'static str> {
         "music_wishes",
         "songs",
         "taxonomies",
+        "video_assets",
+        "video_segments",
+        "videos",
     ]
 }
 

@@ -13,6 +13,7 @@ On WSL the three data directories are as follows. Use the corresponding Mac path
   tables: `articles`, `images`, `taxonomies`, `article_views`, `api_behavior_events`,
   `article_requests`, `article_request_ai_runs`, `article_request_ai_run_chunks`,
   `interactive_pages`, `interactive_page_locales`, `interactive_assets`,
+  `videos`, `video_assets`, `video_segments` (created on first film import),
   `llm_gateway_keys`, `llm_gateway_usage_events`, `llm_gateway_runtime_config`
 - Comments DB — `/mnt/wsl/data4tb/static-flow-data/lancedb-comments`
   tables: `comment_tasks`, `comment_published`, `comment_audit_logs`,
@@ -46,9 +47,13 @@ service:
 Current storage invariants:
 - All current production tables use stable row IDs.
 - New tables use the stable Lance file format, v2 manifest paths and stable row IDs.
-- Managed Blob v2 tables include content DB `images.data`, `interactive_assets.bytes`;
-  music DB `songs.audio_data`.
-- `images.thumbnail` remains regular `Binary`; only original payloads use blob v2.
+- Managed Blob v2 columns include `images.data`, `interactive_assets.bytes` and
+  `video_assets.bytes` in the content DB, plus `songs.audio_data` in the music DB.
+- Keep `images.thumbnail`, `videos.poster` and `videos.storyboard` as regular `Binary`.
+- Video imports use [the film workflow](../video/README.md). Keep all three video
+  tables in the same content generation. The CLI publishes the catalog row last.
+  After an interruption, rerun verification before retrying the same manifest.
+  Offline rewrites read one video payload at a time.
 
 A full upgrade uses `sf-cli db --db-path "$source" rewrite-storage --destination "$new"`
 for each database, followed by `--verify-only` and a check for concurrent writes.

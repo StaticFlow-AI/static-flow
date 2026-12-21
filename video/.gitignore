@@ -1,0 +1,19 @@
+# Never check in final footage, cloud responses, local credentials or render intermediates.
+__pycache__/
+*.pyc
+.env*
+.local/
+renders/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.m4a
+*.flac
+*.mp3
+*.onnx
+*.safetensors
+*.tar*
+*.zip
+*.epub

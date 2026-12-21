@@ -34,7 +34,7 @@ use crate::db::{connect_db, has_fts_index, has_scalar_index, has_vector_index};
 pub(super) fn target_schema(name: &str, source: &Schema) -> Result<SchemaRef> {
     let payload = match name {
         "images" => Some("data"),
-        "interactive_assets" => Some("bytes"),
+        "interactive_assets" | "video_assets" => Some("bytes"),
         "songs" => Some("audio_data"),
         _ => None,
     };
@@ -88,6 +88,7 @@ fn batch_rows(table: &Table, schema: &Schema, limit: usize) -> Result<usize> {
     ensure!((1..=u32::MAX as usize).contains(&limit), "invalid batch size {limit}");
     // A scan byte limit bounds descriptors, not the payloads they point at.
     Ok(match table.name() {
+        "video_assets" => 1,
         "songs" => limit.min(4),
         _ if schema_requires_blob_v2_storage(schema) => limit.min(32),
         _ => limit,

@@ -1,3 +1,4 @@
+pub(crate) mod video;
 
 #[cfg(not(feature = "mock"))]
 use gloo_net::http::{Request, RequestBuilder};
